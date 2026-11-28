@@ -97,7 +97,8 @@ static class P3 {
 
     // S3: flash by partition name when there is no scatter at all
     var p3 = fresh("SpSim3"); File.Copy(Path.Combine(p1.Root, "gpt.bin"), Path.Combine(p3.Root, "gpt.bin"));
-    File.WriteAllBytes(Path.Combine(p3.Edited, "boot.img"), new byte[1000]); File.WriteAllBytes(Path.Combine(p3.Edited, "lk.img"), new byte[2000]);
+    // real content: all-zero images are refused on purpose (empty-slot dumps)
+    File.WriteAllBytes(Path.Combine(p3.Edited, "boot.img"), Enumerable.Repeat((byte)'B', 1000).ToArray()); File.WriteAllBytes(Path.Combine(p3.Edited, "lk.img"), Enumerable.Repeat((byte)'L', 2000).ToArray());
     mLoad.Invoke(form, new object[] { "SpSim3" });
     handled.Clear();
     mAuto.Invoke(form, new object[] { false });

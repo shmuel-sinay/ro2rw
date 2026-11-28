@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 namespace Ro2rwPc
 {
     /// <summary>
-    /// Drives a user-installed SP Flash Tool in console mode (flash_tool.exe -b -i config.xml)
+    /// Drives a user-installed SP Flash Tool in console mode (flash_tool.exe -r -i config.xml)
     /// to flash the edited partitions automatically. SP Flash Tool itself is NOT bundled
     /// (closed source) - the user points to their own flash_tool.exe.
     /// The generated config performs DOWNLOAD ONLY - never a format.
@@ -31,6 +31,7 @@ namespace Ro2rwPc
                 string file = Field(b, "file_name");
                 bool dl = (Field(b, "is_download") ?? "").Trim().ToLowerInvariant() == "true";
                 if (!dl || string.IsNullOrEmpty(file) || file.ToUpperInvariant() == "NONE") continue;
+                if (Flasher.IsDangerous(name)) continue;   // device-unique: never flashed, whatever the scatter says
                 string full = Path.IsPathRooted(file) ? file : Path.Combine(filesDir, Path.GetFileName(file));
                 if (!File.Exists(full)) continue;
                 roms.Add(new Rom { Index = idx, Name = name, File = full });
@@ -185,9 +186,8 @@ namespace Ro2rwPc
         public static List<string> RunReadback(string flashToolExe, string configPath, string outDir, IList<string> partitions, string comPort, MtkClient runner)
         {
             Directory.CreateDirectory(outDir);
-            string args = "-i \"" + configPath + "\"" + (string.IsNullOrEmpty(comPort) ? "" : " -p " + comPort);
             var cap = new StringBuilder();
-            int rc = RunExeRetry(runner, flashToolExe, args, Path.GetDirectoryName(flashToolExe), cap, "flash_tool");
+            int rc = RunExeRetry(runner, flashToolExe, ConsoleArgs(configPath, comPort, false), Path.GetDirectoryName(flashToolExe), cap, "flash_tool");
             try { File.WriteAllText(Path.Combine(Path.GetDirectoryName(configPath), "sp_readback_log.txt"), cap.ToString(), new UTF8Encoding(true)); } catch { }
             var done = new List<string>();
             foreach (var p in partitions)
@@ -196,7 +196,7 @@ namespace Ro2rwPc
                 if (fi.Exists && fi.Length > 0) done.Add(p);
             }
             if (done.Count == 0)
-                throw new IOException("SP Flash Tool לא שאבה אף מחיצה (קוד " + rc + "). ראה sp_readback_log.txt");
+                throw new IOException("SP Flash Tool לא שאבה אף מחיצה (קוד " + rc + "). " + (Hint(cap.ToString()) ?? "ראה sp_readback_log.txt"));
             return done;
         }
 
@@ -213,19 +213,71 @@ namespace Ro2rwPc
             catch { return false; }
         }
 
-        /// <summary>Runs flash_tool.exe -b -i config.xml, streaming output. Returns true on success.</summary>
+        /// <summary>Console arguments. -r sends SP's log to us (without it nothing can be checked); -b only reboots the device afterwards.</summary>
+        public static string ConsoleArgs(string configPath, string comPort, bool reboot)
+        {
+            return "-r" + (reboot ? " -b" : "") + " -i \"" + configPath + "\"" + (string.IsNullOrEmpty(comPort) ? "" : " -p " + comPort);
+        }
+
+        /// <summary>A plain-language next step for the SP errors met on real devices, or null.</summary>
+        public static string Hint(string log)
+        {
+            log = log ?? "";
+            if (log.Contains("STATUS_PRELOADER_INVALID"))
+                return "המכשיר התחבר במצב BROM (עם לחצני עוצמה), ובמצב הזה SP צריך preloader ונכשל. נתק, כבה את המכשיר וחבר אותו בלי ללחוץ על כפתורים.";
+            if (log.Contains("STATUS_SEC_IMG_TYPE_MISMATCH"))
+                return "SP דחה קובץ שאינו תמונה תקינה למחיצה הזו (בדרך כלל קובץ אפסים משאיבה של slot ריק, או מחיצה גולמית). אל תצרוב שאיבה גולמית שלמה - רק את הקבצים הערוכים.";
+            if (log.Contains("STATUS_READ_DATA_EXCEPTION"))
+                return "החיבור נותק באמצע הקריאה. חבר ישירות ליציאה במחשב (לא דרך מפצל), עם כבל קצר, ונסה שוב.";
+            if (log.Contains("STARTCMD_FAIL"))
+                return "לחיצת היד עם המכשיר נכשלה: נתק את הכבל, חכה שתי שניות וחבר שוב כשהמכשיר כבוי.";
+            return null;
+        }
+
+        /// <summary>Reads a download log: which partitions SP started writing, and how it ended.</summary>
+        public static SpFlashResult ParseFlashResult(string log)
+        {
+            var r = new SpFlashResult();
+            log = log ?? "";
+            foreach (Match m in Regex.Matches(log, @"writing to (\S+)"))
+                if (!r.Written.Contains(m.Groups[1].Value)) r.Written.Add(m.Groups[1].Value);
+            r.Ok = log.Contains("Download Succeeded") || log.Contains("S_DONE");
+            if (!r.Ok)
+            {
+                var errs = Regex.Matches(log, @"STATUS_[A-Z0-9_]+");
+                if (errs.Count > 0) r.Error = errs[errs.Count - 1].Value;
+            }
+            r.NothingWritten = !r.Ok && r.Written.Count == 0 && r.Error == null;
+            return r;
+        }
+
+        /// <summary>Runs a download config (-r -b -i config.xml) and throws unless the log shows SP finished; the message says what was already written.</summary>
         public static void Run(string flashToolExe, string configPath, string comPort, MtkClient runner)
         {
-            string args = "-b -i \"" + configPath + "\"" + (string.IsNullOrEmpty(comPort) ? "" : " -p " + comPort);
             var cap = new StringBuilder();
-            int rc = RunExeRetry(runner, flashToolExe, args, Path.GetDirectoryName(flashToolExe), cap, "flash_tool");
+            int rc = RunExeRetry(runner, flashToolExe, ConsoleArgs(configPath, comPort, true), Path.GetDirectoryName(flashToolExe), cap, "flash_tool");
             string text = cap.ToString();
             try { File.WriteAllText(Path.Combine(Path.GetDirectoryName(configPath), "sp_flash_log.txt"), text, new UTF8Encoding(true)); } catch { }
-            string low = text.ToLowerInvariant();
-            bool ok = rc == 0 && (low.Contains("download ok") || low.Contains("all command exec done") || low.Contains("pass") || low.Contains("100"));
-            bool bad = low.Contains("error") || low.Contains("fail") || low.Contains("s_") && low.Contains("err");
-            if (rc != 0 || (bad && !low.Contains("download ok")))
-                throw new IOException("SP Flash Tool הסתיימה עם שגיאה (קוד " + rc + "). ראה sp_flash_log.txt, ושלח לי אותו.");
+            // the exit code is not reliable (1 after good runs, and SP exits quietly when it never wrote anything), so judge by the log
+            var r = ParseFlashResult(text);
+            if (r.Ok) return;
+            if (r.NothingWritten)
+                throw new IOException("SP לא כתב כלום למכשיר (קוד " + rc + "). בדרך כלל זה קורה כשהמכשיר מתחבר במצב BROM (עם לחצני עוצמה): במצב הזה SP צריך preloader ויוצא בלי לעשות כלום. נתק, כבה את המכשיר וחבר אותו בלי ללחוץ על כפתורים.");
+            if (r.Written.Count > 0)
+                throw new IOException("SP נעצר עם " + (r.Error ?? "שגיאה") + " אחרי שהתחיל לכתוב: " + string.Join(", ", r.Written) + ". המכשיר צרוב חלקית - אל תדליק אותו; צרוב שוב או שחזר מהגיבוי. " + (Hint(text) ?? "ראה sp_flash_log.txt."));
+            throw new IOException("SP Flash Tool נכשלה" + (r.Error != null ? ": " + r.Error : "") + " (קוד " + rc + "). שום מחיצה לא נכתבה. " + (Hint(text) ?? "ראה sp_flash_log.txt."));
         }
+    }
+}
+
+namespace Ro2rwPc
+{
+    /// <summary>What a flash_tool download run did, read from its redirected log.</summary>
+    public sealed class SpFlashResult
+    {
+        public bool Ok;
+        public bool NothingWritten;
+        public string Error;
+        public System.Collections.Generic.List<string> Written = new System.Collections.Generic.List<string>();
     }
 }

@@ -22,7 +22,15 @@ namespace Ro2rwPc
         public const long GptReadBytes = 0x8000;
         /// <summary>SP's own readback_ui_bak.xml sample uses part-id 34 for a user-area partition and 32 for the preloader; 8 and 1 are the DA enum values. The program tries both and keeps the one that returns valid data.</summary>
         public static readonly int[] Boot1PartIds = { 32, 1 };
-        public static bool LooksLikePreloader(byte[] b) { return b != null && b.Length > 4 && b[0] == 0x4D && b[1] == 0x4D && b[2] == 0x4D; }
+        /// <summary>A preloader file starts with the "MMM\x01" GFH header; read straight from the boot area it is wrapped in an "EMMC_BOOT"/"UFS_BOOT" header with the GFH at 0x800.</summary>
+        public static bool LooksLikePreloader(byte[] b)
+        {
+            Func<int, bool> mmm = o => b.Length > o + 3 && b[o] == 0x4D && b[o + 1] == 0x4D && b[o + 2] == 0x4D && b[o + 3] == 0x01;
+            if (b == null) return false;
+            if (mmm(0)) return true;
+            string head = Encoding.ASCII.GetString(b, 0, Math.Min(9, b.Length));
+            return (head.StartsWith("EMMC_BOOT") || head.StartsWith("UFS_BOOT")) && mmm(0x800);
+        }
         public const long PreloaderReadBytes = 0x100000;
 
         public static int[] UserPartIds(bool ufs) { return ufs ? new[] { 34, 2, 3 } : new[] { 34, 8 }; }
@@ -181,6 +189,8 @@ namespace Ro2rwPc
         {
             CheckBase(platform, da);
             if (partitionToFile == null || partitionToFile.Count == 0) throw new InvalidOperationException("אין מחיצות לצריבה");
+            var unique = partitionToFile.Where(kv => Flasher.IsDangerous(kv.Key)).Select(kv => kv.Key).ToList();
+            if (unique.Count > 0) throw new InvalidOperationException("מחיצות ייחודיות למכשיר לא נצרבות (מזהים, כיול, seccfg): " + string.Join(", ", unique));
             var sb = new StringBuilder(Header(platform, da, ufs, null, comPort));
             sb.AppendLine("    <!-- DOWNLOAD ONLY - no format, so nothing is erased -->");
             sb.AppendLine("    <download-withoutScatter>");

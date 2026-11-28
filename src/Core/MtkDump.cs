@@ -108,8 +108,9 @@ namespace Ro2rwPc
             {
                 string f = fileForPartition(p.Name);
                 string lname = p.Name.ToLowerInvariant();
-                string op = lname == "userdata" ? "INVISIBLE" : (f != null ? "UPDATE" : "INVISIBLE");
-                entry(p.Name, f, f != null, p.Start, p.Size, "NORMAL_ROM", op);
+                bool dl = f != null && !Flasher.IsDangerous(p.Name);   // device-unique data stays listed (with its file) but is never marked for download
+                string op = lname == "userdata" ? "INVISIBLE" : (dl ? "UPDATE" : "INVISIBLE");
+                entry(p.Name, f, dl, p.Start, p.Size, "NORMAL_ROM", op);
             }
             long sgptStart = (g.LastUsableLba + 1) * g.SectorSize;
             long sgptSize = g.DiskSize - sgptStart;

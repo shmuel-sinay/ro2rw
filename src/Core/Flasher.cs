@@ -27,10 +27,27 @@ namespace Ro2rwPc
         public Func<bool> Cancelled = () => false;
         public string GptPath;     // for the fast engine (scatter needs addresses)
 
+        // Device-unique data (IMEI, calibration, seccfg sealed with the chip's own key, encryption metadata) - the vendor scatter marks these is_download: false.
+        // Written from another unit's dump they break the device, so no flash path writes them.
         static readonly HashSet<string> Dangerous = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        { "preloader", "preloader_a", "preloader_b", "pgpt", "sgpt", "gpt", "proinfo", "nvram", "nvdata", "nvcfg", "protect1", "protect2", "persist", "seccfg", "efuse", "otp", "flashinfo" };
+        { "preloader", "preloader_a", "preloader_b", "pgpt", "sgpt", "gpt", "proinfo", "nvram", "nvdata", "nvcfg", "protect1", "protect2", "persist", "seccfg", "efuse", "otp", "flashinfo",
+          "boot_para", "para", "expdb", "frp", "md_udc", "metadata", "sec1" };
 
         public static bool IsDangerous(string part) { return Dangerous.Contains(part); }
+
+        /// <summary>True when the file holds only zero bytes (a dump of an empty slot). SP rejects such images mid-run (STATUS_SEC_IMG_TYPE_MISMATCH) and leaves a half-flashed device.</summary>
+        public static bool IsAllZero(string path)
+        {
+            if (!File.Exists(path)) return false;
+            var buf = new byte[1 << 20];
+            using (var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20))
+            {
+                int n;
+                while ((n = s.Read(buf, 0, buf.Length)) > 0)
+                    for (int i = 0; i < n; i++) if (buf[i] != 0) return false;
+            }
+            return true;
+        }
 
         /// <summary>Builds the default plan: every image in the folder, partition name = file name (fixed up against gpt.bin).</summary>
         public static List<FlashItem> Plan(string folder, string gptPath)
@@ -64,6 +81,7 @@ namespace Ro2rwPc
             it.Problem = null;
             if (string.IsNullOrWhiteSpace(it.Partition)) { it.Problem = "חסר שם מחיצה"; return; }
             if (IsDangerous(it.Partition)) { it.Problem = "מחיצה רגישה - צריבה חסומה"; return; }
+            if (!it.Sparse && IsAllZero(it.File)) { it.Problem = "הקובץ ריק (כולו אפסים, כמו slot שלא בשימוש) - אין מה לצרוב"; return; }
             long real = it.Size;
             if (it.Sparse) { try { using (var s = new SparseSource(new[] { it.File })) real = s.Length; } catch { } }
             if (it.PartSize > 0 && real > it.PartSize) it.Problem = "הקובץ גדול מהמחיצה (" + Converter.Human(real) + " > " + Converter.Human(it.PartSize) + ")";

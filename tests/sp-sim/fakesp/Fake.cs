@@ -48,6 +48,7 @@ static class Fake {
     }
     var dl = cmds.Element("download-withoutScatter");
     if (dl != null) foreach (var it in dl.Element("download-list").Elements("download-rom-item")) {
+      Console.Write("Stage: [--0] writing to " + it.Attribute("partition").Value + "\r\nDownload Flash 100\r\n");
       File.AppendAllText(Path.Combine(Path.GetDirectoryName(cfg), "flashed.txt"), it.Attribute("partition").Value + "=" + new FileInfo(it.Value).Length + "\n");
       Console.Write("Download Succeeded.\r\n");
     }

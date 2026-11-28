@@ -17,6 +17,8 @@ namespace Ro2rwPc
     {
         /// <summary>Arguments for mtk.exe. The serial/UsbDk switch is added by MtkClient.Run.</summary>
         public const string MtkArgs = "da seccfg unlock";
+        /// <summary>Arguments for mtk.exe that lock the bootloader again. This erases the device data.</summary>
+        public const string MtkLockArgs = "da seccfg lock";
         /// <summary>Arguments for fastboot, after the device is in fastboot mode.</summary>
         public const string FastbootArgs = "flashing unlock";
 
@@ -36,6 +38,14 @@ namespace Ro2rwPc
                 "! הפתיחה מוחקת את כל הנתונים (factory reset) - זו הדרך הרגילה של היצרן.\n" +
                 "! ייתכן שהאחריות תתבטל.\n" +
                 "! מומלץ לגבות לפני.",
+        };
+
+        public static readonly UnlockMethod MtkLock = new UnlockMethod
+        {
+            Name = "mtkclient (DA, seccfg lock)",
+            Warning = "הנעילה מחדש כותבת את seccfg במצב נעול.\n\n" +
+                "! כל הנתונים במכשיר (userdata) נמחקים. לא ניתן לבטל.\n" +
+                "! המכשיר יחזור למצב נעול.",
         };
 
         /// <summary>Which methods to try: both (mtkclient first, fastboot if it fails), or only one of them.</summary>

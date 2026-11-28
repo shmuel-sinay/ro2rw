@@ -72,6 +72,17 @@ check "unlock: falls back to fastboot when mtkclient fails" "mtkclient (DA, secc
 check "unlock: no method works -> none" "True" "$(sdu unlocknone)"
 check "unlock: fastboot output judged correctly" "True,False,False" "$(sdu fbok)"
 check "unlock: user can pick fastboot only or mtkclient only" "fastboot flashing unlock=>mtkclient (DA, seccfg)=>2" "$(sdu unlockchoice)"
+check "lock: command and data-loss warning" "da seccfg lock|True" "$(sdu locktest)"
 check "unlock: commands and warnings" "da seccfg unlock|flashing unlock|True|True" "$(sdu unlockargs)"
+sft() { rm -rf "$SD"; mkdir -p "$SD"; $T safety "$SD" | tr -d '\r' | grep "^$1:" | head -1; }
+check "preloader read from eMMC boot1 (EMMC_BOOT header) is recognized" "plcheck:True,True,False,True,False" "$(sft plcheck)"
+check "device-unique partitions (vendor is_download:false) are blocked" "unique:18/18,False,False" "$(sft unique)"
+check "scatter flash skips device-unique partitions" "enabledskip:boot_a" "$(sft enabledskip)"
+check "dump scatter never marks device-unique partitions for download" "scatteruniq:boot_a" "$(sft scatteruniq)"
+check "flash-by-name refuses device-unique partitions" "byname:blocked" "$(sft byname)"
+check "all-zero image (empty slot) is not flashed" "zeroimg:True,True" "$(sft zeroimg)"
+check "SP result: success / half-flash / nothing written" "spresult:True|protect2||False;False|boot_a,boot_b|STATUS_SEC_IMG_TYPE_MISMATCH|False;False|||True" "$(sft spresult)"
+check "SP errors get a plain hint" "sphint:brom|zero|cable|cable|-" "$(sft sphint)"
+check "SP console args redirect the log (-r), -b only reboots" 'spargs:-r -b -i "c.xml"|-r -i "c.xml" -p COM5' "$(sft spargs)"
 echo "Ran $n logic tests, $fail failed"
 [ $fail -eq 0 ]

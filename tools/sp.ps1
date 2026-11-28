@@ -6,7 +6,8 @@ SP Flash Tool from the terminal (console mode, flash_tool.exe -b -i config.xml).
   .\sp.ps1 flash    -Chip MT6765 -Files boot=D:\boot.img,vbmeta=D:\vbmeta.img
   .\sp.ps1 flash    -Chip MT6765 -Scatter X_scatter.txt -Dir D:\edited       # partitions marked is_download in the scatter
 
-Download only, never format. Add -DryRun to just write the config, -Port COM5 for UART/VCOM, -Ufs for UFS storage.
+Download only, never format. Device-unique partitions (seccfg, nvram, nvdata, proinfo, protect1/2, metadata, sec1, ... - the ones a vendor scatter marks is_download: false)
+and all-zero images (empty slots) are skipped; -AllowDeviceUnique writes them anyway (only for the SAME unit they were read from). Add -DryRun to just write the config, -Port COM5 for UART/VCOM, -Ufs for UFS storage.
 SP location: -Sp <flash_tool.exe>, or $env:SP_FLASH_TOOL, or C:\RO2RW\tools\SPFlashTool, or the Downloads copy.
 #>
 param(
@@ -22,7 +23,8 @@ param(
     [string]$Port,
     [switch]$Ufs,
     [switch]$DryRun,
-    [switch]$Force
+    [switch]$Force,
+    [switch]$AllowDeviceUnique
 )
 $ErrorActionPreference = 'Stop'
 # "powershell -File sp.ps1 ... -Partitions a,b" (and cmd.exe) pass "a,b" as ONE string, so split commas ourselves
@@ -79,6 +81,18 @@ if ($Mode -eq 'readback') {
         }
         & $flush
     } else { throw 'give -Files name=path,... or -Scatter with -Dir' }
+    # same list as Flasher.IsDangerous: data that belongs to one unit (IMEI, calibration, seccfg sealed with its chip key)
+    $unique = 'preloader','preloader_a','preloader_b','pgpt','sgpt','gpt','proinfo','nvram','nvdata','nvcfg','protect1','protect2','persist','seccfg','efuse','otp','flashinfo','boot_para','para','expdb','frp','md_udc','metadata','sec1'
+    $allZero = {
+        param($path)
+        $s = [IO.File]::OpenRead($path); $buf = New-Object byte[] 1048576
+        try { while (($n = $s.Read($buf, 0, $buf.Length)) -gt 0) { for ($i = 0; $i -lt $n; $i++) { if ($buf[$i] -ne 0) { return $false } } } } finally { $s.Dispose() }
+        return $true
+    }
+    $pairs = @($pairs | Where-Object {
+        if (-not $AllowDeviceUnique -and $unique -contains $_[0].ToLowerInvariant()) { Write-Warning "skip $($_[0]): device-unique (use -AllowDeviceUnique only for the unit it was read from)"; return $false }
+        if (& $allZero $_[1]) { Write-Warning "skip $($_[0]): the file is all zeros (empty slot)"; return $false }
+        $true })
     if (-not $pairs) { throw 'nothing to flash' }
     $items = ($pairs | ForEach-Object { "        <download-rom-item partition=`"$(Esc $_[0])`">$(Esc $_[1])</download-rom-item>" }) -join "`r`n"
     $cmd = "<download-withoutScatter><download-list>`r`n$items`r`n</download-list></download-withoutScatter>"
@@ -109,9 +123,21 @@ if ($Mode -eq 'flash' -and -not $Force) {
     if ((Read-Host 'Flash to the device? (y/N)') -ne 'y') { exit 1 }
 }
 Write-Host 'Connect the powered-off device now...'
-$a = @('-b', '-i', "`"$cfg`""); if ($Port) { $a += @('-p', $Port) }
-$p = Start-Process -FilePath $Sp -ArgumentList $a -WorkingDirectory $spDir -NoNewWindow -Wait -PassThru
-Write-Host "exit code: $($p.ExitCode)"
+# -r sends SP's log to us (without it SP prints nothing); -b only reboots the device after a download
+$a = @('-r'); if ($Mode -eq 'flash') { $a += '-b' }; $a += @('-i', "`"$cfg`""); if ($Port) { $a += @('-p', $Port) }
+$log = Join-Path $work 'sp_log.txt'
+$p = Start-Process -FilePath $Sp -ArgumentList $a -WorkingDirectory $spDir -NoNewWindow -Wait -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+$text = if (Test-Path $log) { Get-Content $log -Raw } else { '' }
+Write-Host "exit code: $($p.ExitCode)  (log: $log)"
+if ($Mode -eq 'flash') {
+    # the exit code is not reliable: judge by the log, like SpFlashTool.ParseFlashResult
+    $written = @([regex]::Matches($text, 'writing to (\S+)') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+    if ($text -match 'Download Succeeded|S_DONE') { Write-Host "OK: $($written -join ', ')"; exit 0 }
+    $err = @([regex]::Matches($text, 'STATUS_[A-Z0-9_]+') | ForEach-Object { $_.Value }) | Select-Object -Last 1
+    if (-not $written -and -not $err) { Write-Warning 'SP wrote nothing. Usually the device came up in BROM mode (volume keys held): connect it powered off WITHOUT pressing buttons.'; exit 3 }
+    Write-Warning "SP stopped ($err) after starting to write: $($written -join ', '). The device is partly flashed."
+    exit 2
+}
 if ($Mode -eq 'readback') {
     foreach ($n in $Partitions) {
         $f = Join-Path $Out "$n.img"

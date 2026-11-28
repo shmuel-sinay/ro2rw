@@ -309,6 +309,42 @@ static class TestMain
                         { var ch = SpDump.Chunk(new SpRange { PartId = 34, Start = 0, Length = 5830082560L, OutPath = "x.bin" }, SpDump.MaxReadBytes); long pos = 0; bool ok = true; foreach (var c in ch) { ok &= c.Start == pos && c.Length > 0 && c.Length < 0x100000000L; pos += c.Length; } Console.WriteLine("chunks:" + ch.Count + "," + ok + "," + (pos == 5830082560L) + "," + SpDump.Chunk(new SpRange { PartId = 8, Start = 0, Length = 0x8000, OutPath = "y.bin" }, SpDump.MaxReadBytes).Count); }
                         return 0;
                     }
+                case "safety":
+                    {
+                        // safety <emptyDir>: guards that keep one device's dump from being cross-flashed, and the SP result/argument handling
+                        string dir = a[1]; Directory.CreateDirectory(dir);
+                        Func<string, int, byte[]> boot = (hdr, mmmAt) => { var x = new byte[0x1000]; System.Text.Encoding.ASCII.GetBytes(hdr).CopyTo(x, 0); if (mmmAt >= 0) new byte[] { 0x4D, 0x4D, 0x4D, 0x01 }.CopyTo(x, mmmAt); return x; };
+                        Console.WriteLine("plcheck:" + SpDump.LooksLikePreloader(boot("EMMC_BOOT", 0x800)) + "," + SpDump.LooksLikePreloader(boot("UFS_BOOT", 0x800)) + "," + SpDump.LooksLikePreloader(boot("EMMC_BOOT", -1)) + "," + SpDump.LooksLikePreloader(new byte[] { 0x4D, 0x4D, 0x4D, 0x01, 0 }) + "," + SpDump.LooksLikePreloader(new byte[0x1000]));
+                        // the partitions the vendor scatter marks is_download: false (device-unique) plus the boot region and the partition tables
+                        var unique = new[] { "boot_para", "para", "expdb", "frp", "nvcfg", "nvdata", "md_udc", "metadata", "protect1", "protect2", "seccfg", "sec1", "proinfo", "nvram", "otp", "flashinfo", "preloader", "pgpt" };
+                        Console.WriteLine("unique:" + unique.Count(Flasher.IsDangerous) + "/" + unique.Length + "," + Flasher.IsDangerous("boot_a") + "," + Flasher.IsDangerous("super"));
+                        foreach (var n in new[] { "boot_a", "seccfg", "nvram" }) File.WriteAllBytes(Path.Combine(dir, n + ".img"), new byte[] { 1, 2, 3, 4 });
+                        string sc = Path.Combine(dir, "s.txt");
+                        File.WriteAllText(sc, "- partition_index: SYS0\n  partition_name: boot_a\n  file_name: boot_a.img\n  is_download: true\n- partition_index: SYS1\n  partition_name: seccfg\n  file_name: seccfg.img\n  is_download: true\n- partition_index: SYS2\n  partition_name: nvram\n  file_name: nvram.img\n  is_download: true\n");
+                        Console.WriteLine("enabledskip:" + string.Join(",", SpFlashTool.EnabledRoms(sc, dir).Select(r => r.Name)));
+                        var g = new Gpt { SectorSize = 512 };
+                        long at = 0x8000;
+                        foreach (var n in new[] { "boot_a", "seccfg", "nvram" }) { g.Parts.Add(new Gpt.Part { Name = n, Start = at, Size = 0x1000 }); at += 0x1000; }
+                        var ent = SpDump.ReadScatter(ScatterWriter.Write(dir, "t", g, "MT6765", false, n => n + ".img", "dev_scatter.txt"));
+                        Console.WriteLine("scatteruniq:" + string.Join(",", ent.Where(e => e.Download).Select(e => e.Name)));
+                        string da = Path.Combine(dir, "DA.bin"); File.WriteAllText(da, "x");
+                        string err = "none";
+                        try { SpDump.BuildByNameFlashConfig(dir, da, "MT6765", false, null, new[] { new System.Collections.Generic.KeyValuePair<string, string>("boot_a", Path.Combine(dir, "boot_a.img")), new System.Collections.Generic.KeyValuePair<string, string>("seccfg", Path.Combine(dir, "seccfg.img")) }); }
+                        catch (InvalidOperationException ex) { err = ex.Message.Contains("seccfg") ? "blocked" : "other"; }
+                        Console.WriteLine("byname:" + err);
+                        File.WriteAllBytes(Path.Combine(dir, "boot_b.img"), new byte[64 * 1024]);
+                        var zero = new FlashItem { File = Path.Combine(dir, "boot_b.img"), Partition = "boot_b", Size = 64 * 1024 };
+                        var data = new FlashItem { File = Path.Combine(dir, "boot_a.img"), Partition = "boot_a", Size = 4 };
+                        Flasher.Validate(zero); Flasher.Validate(data);
+                        Console.WriteLine("zeroimg:" + (zero.Problem != null) + "," + (data.Problem == null));
+                        Func<SpFlashResult, string> show = r => r.Ok + "|" + string.Join(",", r.Written) + "|" + (r.Error ?? "") + "|" + r.NothingWritten;
+                        Console.WriteLine("spresult:" + show(SpFlashTool.ParseFlashResult("Connect port: COM9\nStage: [--0] writing to protect2\nDownload Flash 100\nDownload result: S_DONE(0)\nDownload Succeeded.\nAll command exec done!\n")) + ";" +
+                            show(SpFlashTool.ParseFlashResult("Stage: [--0] writing to boot_a\nDownload Flash 100\nStage: [--1] writing to boot_b\nDownload result: STATUS_SEC_IMG_TYPE_MISMATCH(-1073610710)\nDisconnect!\n")) + ";" +
+                            show(SpFlashTool.ParseFlashResult("Wait for device. Plug in USB.\nConnect port: COM11\nAll command exec done!\nDisconnect!\n")));
+                        Console.WriteLine("sphint:" + string.Join("|", new[] { "Failed to Connect DA: STATUS_PRELOADER_INVALID(-1073545212)", "Download result: STATUS_SEC_IMG_TYPE_MISMATCH(-1)", "ERROR : STATUS_READ_DATA_EXCEPTION (0xC0050007)", "STATUS_BROM_CMD_STARTCMD_FAIL", "all fine" }.Select(l => SpFlashTool.Hint(l) == null ? "-" : SpFlashTool.Hint(l).Contains("BROM") ? "brom" : SpFlashTool.Hint(l).Contains("אפסים") ? "zero" : SpFlashTool.Hint(l).Contains("כבל") ? "cable" : "other")));
+                        Console.WriteLine("spargs:" + SpFlashTool.ConsoleArgs("c.xml", null, true) + "|" + SpFlashTool.ConsoleArgs("c.xml", "COM5", false));
+                        return 0;
+                    }
                 case "unlock":
                     {
                         var order = BootloaderUnlock.Order().Select(m => m.Name).ToArray();
@@ -320,6 +356,7 @@ static class TestMain
                         Console.WriteLine("unlocknone:" + (none == null));
                         Console.WriteLine("fbok:" + BootloaderUnlock.FastbootSucceeded(0, "OKAY [ 0.001s]") + "," + BootloaderUnlock.FastbootSucceeded(1, "") + "," + BootloaderUnlock.FastbootSucceeded(0, "FAILED (remote: 'not allowed')"));
                         Console.WriteLine("unlockchoice:" + string.Join("|", BootloaderUnlock.Order(BootloaderUnlock.Choice.FastbootOnly).Select(m => m.Name)) + "=>" + string.Join("|", BootloaderUnlock.Order(BootloaderUnlock.Choice.MtkOnly).Select(m => m.Name)) + "=>" + BootloaderUnlock.MtkWaitLimit.TotalMinutes);
+                        Console.WriteLine("locktest:" + BootloaderUnlock.MtkLockArgs + "|" + BootloaderUnlock.MtkLock.Warning.Contains("userdata"));
                         Console.WriteLine("unlockargs:" + BootloaderUnlock.MtkArgs + "|" + BootloaderUnlock.FastbootArgs + "|" + BootloaderUnlock.Mtk.Warning.Contains("userdata") + "|" + BootloaderUnlock.Fastboot.Warning.Contains("factory reset"));
                         return 0;
                     }

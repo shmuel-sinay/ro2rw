@@ -71,9 +71,8 @@ namespace Ro2rwPc
         int RunSpConsole(string ft, string cfg, string com, string logDir)
         {
             var runner = new MtkClient { Log = s => Log(s), Status = SetStatus, Cancelled = () => cancel };
-            string args = "-i \"" + cfg + "\"" + (string.IsNullOrEmpty(com) ? "" : " -p " + com);
             var cap = new StringBuilder();
-            int rc = SpFlashTool.RunExeRetry(runner, ft, args, Path.GetDirectoryName(ft), cap, "flash_tool");
+            int rc = SpFlashTool.RunExeRetry(runner, ft, SpFlashTool.ConsoleArgs(cfg, com, false), Path.GetDirectoryName(ft), cap, "flash_tool");
             try { File.WriteAllText(Path.Combine(logDir, "sp_readback_log.txt"), cap.ToString(), new UTF8Encoding(true)); } catch { }
             return rc;
         }
@@ -214,8 +213,9 @@ namespace Ro2rwPc
                         string cfg = SpDump.BuildRangeConfig(tmp, "sp_dump_config.xml", da, plan.Platform, plan.Ufs, com, scatter, ranges);
                         int rc = RunSpConsole(ft, cfg, com, tmp);
                         long got = SpDump.Join(pieces, full, len);
-                        if (got == 0) throw new IOException("SP לא יצרה את קובץ הדאמפ (קוד " + rc + "). ראה sp_readback_log.txt");
-                        if (got < len) Log("! הדאמפ קטן מהצפוי (" + Converter.Human(got) + " מתוך " + Converter.Human(len) + "). מחיצות חלקיות ידולגו.", Color.Khaki);
+                        string spLog = ""; try { spLog = File.ReadAllText(Path.Combine(tmp, "sp_readback_log.txt")); } catch { }
+                        if (got == 0) throw new IOException("SP לא יצרה את קובץ הדאמפ (קוד " + rc + "). " + (SpFlashTool.Hint(spLog) ?? "ראה sp_readback_log.txt"));
+                        if (got < len) Log("! הדאמפ קטן מהצפוי (" + Converter.Human(got) + " מתוך " + Converter.Human(len) + "). מחיצות חלקיות ידולגו." + (SpFlashTool.Hint(spLog) != null ? " " + SpFlashTool.Hint(spLog) : ""), Color.Khaki);
                         Log("חותך את הדאמפ לפי טבלת המחיצות...");
                         List<string> skipped;
                         var written = SpDump.Split(full, gpt, names, tmp, () => cancel, p => SetProgress(p), out skipped);
