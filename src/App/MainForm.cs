@@ -4,12 +4,13 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 
 namespace Ro2rwPc
 {
-    public sealed class MainForm : Form
+    public sealed partial class MainForm : Form
     {
         readonly Font fBase = new Font("Segoe UI", 10f);
         readonly Font fBold = new Font("Segoe UI", 10f, FontStyle.Bold);
@@ -18,22 +19,20 @@ namespace Ro2rwPc
 
         ComboBox cmbProject;
         Button btnWizard, btnFlash, btnPlan, btnSp;
-        ToolStripMenuItem miEngMtk, miEngFast, miEngSerial, miEngSp, miEngMtkSerial;
         Form logWin; RichTextBox logWinBox;
         CheckBox cbRecovery, cbPatchVbFlag;
         ComboBox cmbLkAndroid, cmbVbMode;
         readonly ToolTip tips = new ToolTip { AutoPopDelay = 15000, InitialDelay = 400 };
         float zoom = 1f;
         MenuStrip menu;
-        Button btnNewProj, btnOpenDir, btnAddFiles, btnRefresh, btnRun, btnCancel, btnOpenEdited, btnDump, btnDriver;
+        Button btnNewProj, btnOpenDir, btnAddFiles, btnRefresh, btnRun, btnCancel, btnOpenEdited, btnDump, btnDriver, btnUnlock;
         CheckBox cbSkipUserdata;
         Label lblStatus;
-        ListView lvFiles;
         Label lblProj;
         // RO2RW
         RadioButton rbMax, rbFixed;
         NumericUpDown nS, nV, nP, nSE, nOT, nFixed;
-        CheckBox cbSparse, cbFstab, cbNoWifi;
+        CheckBox cbSparse, cbFstab;
         Label lblTotal;
         // Magisk
         CheckBox cbKeepVerity, cbKeepEnc;
@@ -41,12 +40,15 @@ namespace Ro2rwPc
         Label lblMagisk;
         // LK
         CheckBox cbLkDelay, cbLkText;
-        ProgressBar prog;
+        GreenBar prog;
+        bool flashActive;
+        SpFlashTool.FlashProgress flashProg = new SpFlashTool.FlashProgress();
+        Label lblDevice;
+        DeviceId lastSeenDevice;
         RichTextBox log;
         // new: tabbed UI
         TabControl tabs;
-        ComboBox cmbFileRo2rw, cmbFileMagisk, cmbFileAvb, cmbFileLk;
-        Button btnRunRo2rw, btnRunMagisk, btnRunAvb, btnRunLk, btnDumpGo, btnFlashEdited, btnFlashPick;
+        Button btnDumpGo, btnFlashEdited, btnFlashPick;
         ComboBox cmbEngineDump, cmbEngineFlash;
         bool engineUiUpdating;
 
@@ -76,13 +78,14 @@ namespace Ro2rwPc
             // first run on a PC without UsbDk: default to the COM/VCOM engine (the driver SP Flash Tool uses)
             bool firstRun = !File.Exists(SettingsPath);
             LoadUiSettings();
-            if (firstRun && !MtkClient.UsbDkInstalled) { MtkClient.Serial = true; UpdateEngineUi(); }
+            if (firstRun && !MtkClient.UsbDkInstalled) { SetDefaultEngine(true, 1); SetDefaultEngine(false, 1); }
             FormClosing += (s, e) => SaveUiSettings();
             LoadProjects(null);
-            Log("ברוך הבא! למעלה יש לשונית לכל כלי. הכי פשוט: לחץ \"אשף\" והוא יעבור איתך על הכול.", Color.LightGreen);
-            Log("זרימה ידנית: לשונית \"פרויקט וקבצים\" ← הוסף קבצים (או שאב מהמכשיר) ← עבור ללשונית הכלי (RO2RW / Root / AVB / LK) ← \"בצע\".", Color.LightGreen);
+            StartBackupTimer();
+            Log("ברוך הבא! בצד ימין שלבי העבודה: שאיבה, קבצים ועריכה, צריבה. הכי פשוט: לחץ \"אשף\" והוא יעבור איתך על הכול.", Color.LightGreen);
+            Log("זרימה ידנית: שאיבה מהמכשיר (או הוסף קבצים) ← ב\"קבצים ועריכה\" סמן לכל קובץ איזו עריכה לבצע ← \"בצע עריכה\" ← צריבה.", Color.LightGreen);
             Log("הקבצים הערוכים נשמרים בתיקייה \"ערוך\" שבתוך הפרויקט, עם אותם שמות. המקור לא משתנה.", Color.LightGreen);
-            Log("צריבה ושאיבה: לשוניות \"שאיבה\" ו\"צריבה\". בחר מנוע - כולל \"SP Flash Tool\" שעובד עם דרייבר ה-VCOM.", Color.LightGreen);
+            Log("לפני כל שאיבה וצריבה נפתח חלון בחירת כלי (כולל SP Flash Tool, אחרי שהותקן בלשונית SP).", Color.LightGreen);
         }
 
         // ============================================================ UI
@@ -99,17 +102,30 @@ namespace Ro2rwPc
 
             root.Controls.Add(BuildProjectBar(), 0, 0);
 
-            tabs = new TabControl { Dock = DockStyle.Fill, RightToLeftLayout = true, Padding = new Point(16, 6) };
-            tabs.TabPages.Add(BuildFilesTab());
-            tabs.TabPages.Add(BuildRo2rwTab());
-            tabs.TabPages.Add(BuildMagiskTab());
-            tabs.TabPages.Add(BuildAvbTab());
-            tabs.TabPages.Add(BuildLkTab());
-            tabs.TabPages.Add(BuildDumpTab());
-            tabs.TabPages.Add(BuildFlashTab());
-            tabs.TabPages.Add(BuildSpTab());
-            tabs.TabPages.Add(BuildToolsTab());
-            root.Controls.Add(tabs, 0, 1);
+            // pages are tab pages with the headers hidden; the rail on the side picks the page
+            tabs = new TabControl { Dock = DockStyle.Fill, RightToLeftLayout = true, Appearance = TabAppearance.FlatButtons, SizeMode = TabSizeMode.Fixed, ItemSize = new Size(0, 1), Padding = new Point(0, 0), Margin = new Padding(0) };
+            tabs.TabPages.Add(BuildFilesEditTab()); // 0
+            tabs.TabPages.Add(BuildDeviceTab());  // 1 (merged dump + flash)
+            tabs.TabPages.Add(BuildSpTab());      // 2
+            tabs.TabPages.Add(BuildToolsTab());   // 3
+            tabs.TabPages.Add(BuildBackupTab());  // 4
+            rail = new StepRail { Dock = DockStyle.Fill };
+            rail.AddHeader("תהליך עבודה");
+            rail.Add("מכשיר", "שאיבה וצריבה", 1, 1);
+            rail.Add("קבצים ועריכה", "Root, AVB, LK, מקום", 2, 0);
+            rail.AddHeader("ניהול");
+            rail.Add("גיבוי ושחזור", "", 0, 4);
+            rail.Add("SP Flash Tool", "", 0, 2);
+            rail.Add("כלים נוספים", "", 0, 3);
+            rail.SelectedChanged += (s, e) => { if (rail.SelectedPage >= 0) { tabs.SelectedIndex = rail.SelectedPage; if (rail.SelectedPage == PageSp) UpdateSpUi(); } };
+            rail.Select(0);
+            var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 214));
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            body.Controls.Add(rail, 0, 0);
+            body.Controls.Add(tabs, 1, 0);
+            root.Controls.Add(body, 0, 1);
 
             log = new RichTextBox
             {
@@ -132,20 +148,20 @@ namespace Ro2rwPc
 
         Control BuildProjectBar()
         {
-            var p = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, WrapContents = true, Margin = new Padding(0, 0, 0, 4) };
-            var title = new Label { Text = "RO2RW PC", Font = fTitle, AutoSize = true, ForeColor = Accent, Margin = new Padding(6, 6, 6, 0) };
+            var p = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, WrapContents = true, Margin = new Padding(0, 0, 0, 6), Padding = new Padding(8, 4, 8, 8), BackColor = Accent };
+            var title = new Label { Text = "RO2RW PC", Font = fTitle, AutoSize = true, ForeColor = Color.White, Margin = new Padding(6, 6, 6, 0) };
             cmbProject = new ComboBox { Size = new Size(220, 28), DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(6, 8, 6, 0) };
             cmbProject.SelectedIndexChanged += (s, e) => { if (cmbProject.SelectedItem != null) OpenProject((string)cmbProject.SelectedItem); };
-            btnNewProj = new Button { Text = "פרויקט חדש", Size = new Size(120, 32), Margin = new Padding(4, 6, 4, 0) };
+            btnNewProj = new Button { Text = "פרויקט חדש", Size = new Size(120, 32), Margin = new Padding(4, 6, 4, 0), BackColor = Color.White };
             btnNewProj.Click += (s, e) => NewProject();
-            btnOpenDir = new Button { Text = "פתח תיקייה", Size = new Size(100, 32), Margin = new Padding(4, 6, 4, 0) };
+            btnOpenDir = new Button { Text = "פתח תיקייה", Size = new Size(100, 32), Margin = new Padding(4, 6, 4, 0), BackColor = Color.White };
             btnOpenDir.Click += (s, e) => { if (project != null) Process.Start("explorer.exe", "\"" + project.Root + "\""); };
-            btnOpenEdited = new Button { Text = "פתח \"ערוך\"", Size = new Size(100, 32), Margin = new Padding(4, 6, 4, 0) };
+            btnOpenEdited = new Button { Text = "פתח \"ערוך\"", Size = new Size(100, 32), Margin = new Padding(4, 6, 4, 0), BackColor = Color.White };
             btnOpenEdited.Click += (s, e) => { if (project != null) Process.Start("explorer.exe", "\"" + project.Edited + "\""); };
-            btnWizard = new Button { Text = "🧙 אשף", Size = new Size(110, 32), Margin = new Padding(4, 6, 4, 0), BackColor = Color.FromArgb(21, 101, 192), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Font = fBold };
+            btnWizard = new Button { Text = "אשף", Size = new Size(110, 32), Margin = new Padding(4, 6, 4, 0), Font = fBold, BackColor = Color.White };
             btnWizard.Click += (s, e) => RunWizard();
-            lblProj = new Label { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(6, 12, 6, 0), MaximumSize = new Size(360, 24), AutoEllipsis = true };
-            p.Controls.AddRange(new Control[] { title, new Label { Text = "פרויקט:", AutoSize = true, Margin = new Padding(6, 12, 2, 0) }, cmbProject, btnNewProj, btnOpenDir, btnOpenEdited, btnWizard, lblProj });
+            lblProj = new Label { AutoSize = true, ForeColor = Color.FromArgb(200, 220, 245), Margin = new Padding(6, 12, 6, 0), MaximumSize = new Size(360, 24), AutoEllipsis = true };
+            p.Controls.AddRange(new Control[] { title, new Label { Text = "פרויקט:", AutoSize = true, ForeColor = Color.White, Margin = new Padding(6, 12, 2, 0) }, cmbProject, btnNewProj, btnOpenDir, btnOpenEdited, btnWizard, lblProj });
             return p;
         }
 
@@ -154,11 +170,13 @@ namespace Ro2rwPc
             var p = new Panel { Dock = DockStyle.Fill, Height = 36, Margin = new Padding(0, 2, 0, 0) };
             btnCancel = new Button { Text = "ביטול", Dock = DockStyle.Right, Width = 90, Enabled = false };
             btnCancel.Click += (s, e) => { cancel = true; Log("מבטל...", Color.Khaki); };
-            prog = new ProgressBar { Dock = DockStyle.Right, Width = 300, Maximum = 1000, Margin = new Padding(4) };
+            prog = new GreenBar { Dock = DockStyle.Right, Width = 300, Maximum = 1000, Margin = new Padding(4) };
             var progHost = new Panel { Dock = DockStyle.Right, Width = 304, Padding = new Padding(2, 5, 2, 5) };
             progHost.Controls.Add(prog); prog.Dock = DockStyle.Fill;
             lblStatus = new Label { Dock = DockStyle.Fill, ForeColor = Color.DimGray, TextAlign = ContentAlignment.MiddleRight, AutoEllipsis = true, RightToLeft = RightToLeft.No, Padding = new Padding(8, 0, 8, 0) };
-            p.Controls.Add(lblStatus); p.Controls.Add(progHost); p.Controls.Add(btnCancel);
+            lblDevice = new Label { Dock = DockStyle.Left, Width = 320, ForeColor = Color.FromArgb(70, 80, 90), TextAlign = ContentAlignment.MiddleRight, AutoEllipsis = true, Padding = new Padding(8, 0, 8, 0), Font = fBold };
+            p.Controls.Add(lblStatus); p.Controls.Add(progHost); p.Controls.Add(btnCancel); p.Controls.Add(lblDevice);
+            UpdateDeviceStrip();
             return p;
         }
 
@@ -188,213 +206,71 @@ namespace Ro2rwPc
             return b;
         }
 
-        TabPage BuildFilesTab()
+        // one "Device" page: shared engine on top, then a Dump box and a Flash box side by side.
+        TabPage BuildDeviceTab()
         {
-            var t = ToolPage("📁 פרויקט וקבצים");
-            lvFiles = new ListView { View = View.Details, CheckBoxes = true, FullRowSelect = true, Location = new Point(8, 36), Size = new Size(640, 300), RightToLeftLayout = true, Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
-            lvFiles.Columns.Add("קובץ", 180); lvFiles.Columns.Add("סוג", 110); lvFiles.Columns.Add("גודל", 90); lvFiles.Columns.Add("עריכה", 170); lvFiles.Columns.Add("ערוך", 50);
-            lvFiles.ItemCheck += (s, e) =>
-            {
-                var pf = lvFiles.Items[e.Index].Tag as ProjectFile;
-                if (pf == null || pf.Action == EditAction.None) e.NewValue = CheckState.Unchecked;
-                else pf.Selected = e.NewValue == CheckState.Checked;
-            };
-            btnAddFiles = new Button { Text = "➕ הוסף קבצים", Location = new Point(8, 344), Size = new Size(130, 34), Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
-            btnAddFiles.Click += (s, e) => PickFiles();
-            btnRefresh = new Button { Text = "רענן", Location = new Point(146, 344), Size = new Size(70, 34), Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
-            btnRefresh.Click += (s, e) => RefreshFiles();
-            var btnSelAll = new Button { Text = "סמן הכל", Location = new Point(224, 344), Size = new Size(90, 34), Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
-            btnSelAll.Click += (s, e) => SelectAllFiles(true);
-            var btnSelNone = new Button { Text = "נקה הכל", Location = new Point(322, 344), Size = new Size(90, 34), Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
-            btnSelNone.Click += (s, e) => SelectAllFiles(false);
-            btnRun = new Button { Text = "בצע עריכה לכל המסומן", Location = new Point(428, 344), Size = new Size(220, 34), Font = fBold, BackColor = Color.FromArgb(46, 125, 50), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
-            btnRun.Click += (s, e) => RunEdits();
-            t.Controls.Add(Head("קבצי הרום בפרויקט"));
-            t.Controls.Add(new Label { Text = "הוסף super / boot / init_boot / vbmeta / lk (כפתור או גרירה). לעריכה של כלי מסוים - עבור ללשונית שלו למעלה. כאן אפשר גם לסמן כמה ולערוך הכול יחד.", AutoSize = false, Size = new Size(640, 24), Location = new Point(6, 28), ForeColor = Color.FromArgb(90, 99, 110) });
-            // move the subtitle above the list
-            t.Controls[t.Controls.Count - 1].BringToFront();
-            lvFiles.Location = new Point(8, 56);
-            lvFiles.Size = new Size(640, 280);
-            t.Controls.AddRange(new Control[] { lvFiles, btnAddFiles, btnRefresh, btnSelAll, btnSelNone, btnRun });
-            return t;
-        }
-
-        TabPage BuildRo2rwTab()
-        {
-            var t = ToolPage("RO2RW (super)");
-            t.Controls.Add(Head("RO2RW - super לקריאה-וכתיבה"));
-            t.Controls.Add(Sub("ממיר את super.img מ-EROFS / ext4 לקריאה-בלבד ל-ext4 לקריאה-וכתיבה, עם מקום פנוי להוסיף אפליקציות מערכת.", 34));
-            cmbFileRo2rw = FileRow(t, 62, "קובץ super:");
-            rbMax = new RadioButton { Text = "אחוזים מהמקום הפנוי (MAX)", Location = new Point(6, 100), Size = new Size(370, 24), Checked = true };
-            int y = 128;
-            nS = Num(t, "System", 6, y, 70); nV = Num(t, "Vendor", 80, y, 10); nP = Num(t, "Product", 154, y, 10); nSE = Num(t, "Sys_ext", 228, y, 5); nOT = Num(t, "אחרות", 302, y, 5);
-            lblTotal = new Label { Location = new Point(6, 180), Size = new Size(420, 22) };
-            rbFixed = new RadioButton { Text = "גודל קבוע לכל מחיצה (FIXED), MB:", Location = new Point(6, 208), Size = new Size(260, 24) };
-            nFixed = new NumericUpDown { Location = new Point(272, 207), Size = new Size(90, 26), Maximum = 100000, Value = 200 };
-            cbSparse = new CheckBox { Text = "פלט sparse (קטן יותר)", Location = new Point(6, 244), Size = new Size(370, 24), Checked = true };
-            cbFstab = new CheckBox { Text = "הוסף שורות ext4 ל-fstab של vendor", Location = new Point(6, 270), Size = new Size(420, 24), Checked = true };
-            cbNoWifi = new CheckBox { Text = "הסר WiFi (מכשיר מסונן - מוחק wpa_supplicant מ-vendor)", Location = new Point(6, 296), Size = new Size(480, 24) };
-            btnPlan = new Button { Text = "תכנון מפורט לפי מחיצה...", Location = new Point(6, 326), Size = new Size(230, 32) };
-            btnPlan.Click += (s, e) => OpenSuperPlan(SelectedToolPath(cmbFileRo2rw));
-            t.Controls.AddRange(new Control[] { rbMax, lblTotal, rbFixed, nFixed, cbSparse, cbFstab, cbNoWifi, btnPlan });
-            btnRunRo2rw = RunButton(t, "בצע RO2RW", (s, e) => RunToolOnTab(EditAction.Ro2rw, cmbFileRo2rw, "בחר super.img"));
-            EventHandler upd = (s, e) => UpdateSizeUi();
-            foreach (var n in new[] { nS, nV, nP, nSE, nOT }) n.ValueChanged += upd;
-            rbMax.CheckedChanged += upd;
-            UpdateSizeUi();
-            return t;
-        }
-
-        TabPage BuildMagiskTab()
-        {
-            var t = ToolPage("Root (Magisk)");
-            t.Controls.Add(Head("Root עם Magisk"));
-            t.Controls.Add(Sub("עריכת boot / init_boot על המחשב, בדיוק כמו אפליקציית Magisk. אחרי הצריבה מתקינים את אפליקציית Magisk בטלפון.", 34));
-            cmbFileMagisk = FileRow(t, 62, "קובץ boot:");
-            t.Controls.Add(new Label { Text = "ABI של המכשיר:", Location = new Point(6, 104), Size = new Size(110, 24) });
-            cmbAbi = new ComboBox { Location = new Point(120, 100), Size = new Size(150, 28), DropDownStyle = ComboBoxStyle.DropDownList };
-            cmbAbi.Items.AddRange(new object[] { "auto", "arm64-v8a", "armeabi-v7a", "x86_64", "x86" });
-            cmbAbi.SelectedIndex = 0;
-            cbKeepVerity = new CheckBox { Text = "השאר verity (KEEPVERITY)", Location = new Point(6, 136), Size = new Size(370, 24) };
-            cbKeepEnc = new CheckBox { Text = "השאר הצפנה כפויה (KEEPFORCEENCRYPT)", Location = new Point(6, 162), Size = new Size(420, 24) };
-            cbRecovery = new CheckBox { Text = "מצב recovery (RECOVERYMODE)", Location = new Point(6, 188), Size = new Size(370, 24) };
-            cbPatchVbFlag = new CheckBox { Text = "כבה אימות ב-vbmeta של ה-boot (PATCHVBMETAFLAG)", Location = new Point(6, 214), Size = new Size(430, 24) };
-            lblMagisk = new Label { Location = new Point(6, 244), Size = new Size(500, 70), ForeColor = Color.DimGray };
-            var btnApk = new Button { Text = "בחר Magisk.apk אחר...", Location = new Point(6, 320), Size = new Size(190, 30) };
-            btnApk.Click += (s, e) => PickMagiskApk();
-            var btnVer = new Button { Text = "הורד גרסה (למשל 26)...", Location = new Point(202, 320), Size = new Size(190, 30) };
-            btnVer.Click += (s, e) => DownloadMagiskVersion();
-            t.Controls.AddRange(new Control[] { cmbAbi, cbKeepVerity, cbKeepEnc, cbRecovery, cbPatchVbFlag, lblMagisk, btnApk, btnVer });
-            btnRunMagisk = RunButton(t, "בצע Root", (s, e) => RunToolOnTab(EditAction.Magisk, cmbFileMagisk, "בחר boot.img או init_boot.img"));
-            UpdateMagiskLabel();
-            return t;
-        }
-
-        TabPage BuildAvbTab()
-        {
-            var t = ToolPage("AVB (vbmeta)");
-            t.Controls.Add(Head("ביטול AVB"));
-            t.Controls.Add(Sub("מכבה את האימות ב-vbmeta. \"הכול\" שווה ערך ל-fastboot --disable-verity --disable-verification. מבוסס על AVB-Disabler, hex-replacer ו-hovatek.", 34));
-            cmbFileAvb = FileRow(t, 70, "קובץ vbmeta:");
-            t.Controls.Add(new Label { Text = "מה לכבות:", Location = new Point(6, 116), Size = new Size(110, 24) });
-            cmbVbMode = new ComboBox { Location = new Point(120, 112), Size = new Size(260, 28), DropDownStyle = ComboBoxStyle.DropDownList };
-            cmbVbMode.Items.AddRange(new object[] { "הכול (verity + verification)", "רק verity (hashtree)", "רק verification (חתימות)" });
-            cmbVbMode.SelectedIndex = 0;
-            t.Controls.Add(cmbVbMode);
-            btnRunAvb = RunButton(t, "בצע ביטול AVB", (s, e) => RunToolOnTab(EditAction.Vbmeta, cmbFileAvb, "בחר vbmeta.img"));
-            return t;
-        }
-
-        TabPage BuildLkTab()
-        {
-            var t = ToolPage("LK / Orange State");
-            t.Controls.Add(Head("LK - הסרת Orange State"));
-            t.Controls.Add(Sub("מסיר את ההשהיה ואת טקסט האזהרה בהפעלה, וכולל תיקוני dm_verity / fastboot-unlock / red_state (מקור lkpatcher) - מה שגורם למכשיר לדרוש לחיצה כדי לדלוק.", 34));
-            cmbFileLk = FileRow(t, 76, "קובץ lk:");
-            cbLkDelay = new CheckBox { Text = "בטל את ההשהיה של 5 שניות (Orange State)", Location = new Point(6, 120), Size = new Size(400, 24), Checked = true };
-            cbLkText = new CheckBox { Text = "מחק את טקסט האזהרה מהמסך", Location = new Point(6, 148), Size = new Size(400, 24), Checked = true };
-            t.Controls.Add(new Label { Text = "גרסת אנדרואיד:", Location = new Point(6, 184), Size = new Size(120, 24) });
-            cmbLkAndroid = new ComboBox { Location = new Point(130, 180), Size = new Size(200, 28), DropDownStyle = ComboBoxStyle.DropDownList };
-            cmbLkAndroid.Items.AddRange(new object[] { "זיהוי אוטומטי", "אנדרואיד 9 ומטה", "אנדרואיד 10 ומעלה" });
-            cmbLkAndroid.SelectedIndex = 0;
-            t.Controls.AddRange(new Control[] { cbLkDelay, cbLkText, cmbLkAndroid });
-            btnRunLk = RunButton(t, "בצע LK", (s, e) => RunToolOnTab(EditAction.Lk, cmbFileLk, "בחר lk.img"));
-            return t;
-        }
-
-        TabPage BuildDumpTab()
-        {
-            var t = ToolPage("⬇ שאיבה");
-            t.Controls.Add(Head("שאיבת רום מהמכשיר"));
-            t.Controls.Add(Sub("שואב את כל המחיצות מהמכשיר (MediaTek) לתוך הפרויקט, בשמות המחיצות, ויוצר scatter. שאיבה היא קריאה בלבד - לא משנה דבר במכשיר.", 34));
-            t.Controls.Add(new Label { Text = "מנוע:", Location = new Point(6, 76), Size = new Size(60, 24) });
-            cmbEngineDump = new ComboBox { Location = new Point(70, 72), Size = new Size(360, 28), DropDownStyle = ComboBoxStyle.DropDownList };
+            var t = ToolPage("מכשיר");
+            t.Controls.Add(Head("מכשיר - שאיבה וצריבה"));
+            t.Controls.Add(Sub("הכלי משמש לשאיבה ולצריבה (SP מהיר; mtkclient איטי). פתיחת בוטלודר תמיד רצה דרך mtkclient, בלי קשר לבחירה. שאיבה היא קריאה בלבד; בצריבה מחיצות רגישות חסומות.", 34));
+            t.Controls.Add(new Label { Text = "כלי שאיבה/צריבה:", Location = new Point(6, 74), Size = new Size(130, 24), Font = fBold });
+            cmbEngineDump = new ComboBox { Location = new Point(144, 70), Size = new Size(350, 28), DropDownStyle = ComboBoxStyle.DropDownList };
             cmbEngineDump.Items.AddRange(EngineItems());
             cmbEngineDump.SelectedIndex = 0;
-            cmbEngineDump.SelectedIndexChanged += (s, e) => { if (!engineUiUpdating) SetEngineByIndex(cmbEngineDump.SelectedIndex); };
-            cbSkipUserdata = new CheckBox { Text = "בלי userdata (מומלץ - מחיצה ענקית עם מידע אישי)", Location = new Point(6, 112), Size = new Size(460, 24), Checked = true };
-            t.Controls.Add(Sub("איך: כבה את המכשיר לגמרי, לחץ \"שאב\", ואז החזק את לחצני העוצמה וחבר כבל. אל תנתק עד הסוף.", 148));
-            btnDriver = new Button { Text = "התקן דרייבר USB (UsbDk)", Location = new Point(6, 190), Size = new Size(230, 32) };
-            btnDriver.Click += (s, e) => InstallDriver();
-            // legacy alias so existing code paths keep working
-            btnDump = new Button { Visible = false };
-            btnDump.Click += (s, e) => DumpRom();
-            t.Controls.AddRange(new Control[] { cmbEngineDump, cbSkipUserdata, btnDriver, btnDump });
-            btnDumpGo = RunButton(t, "⬇ שאב רום מהמכשיר", (s, e) => DumpRom());
-            btnDumpGo.BackColor = Color.FromArgb(21, 101, 192);
-            return t;
-        }
-
-        TabPage BuildFlashTab()
-        {
-            var t = ToolPage("⬆ צריבה");
-            t.Controls.Add(Head("צריבה חזרה למכשיר"));
-            t.Controls.Add(Sub("צורב את הקבצים הערוכים חזרה למכשיר. ⚠️ גבה את המכשיר לפני הצריבה. שמות המחיצות נבדקים מול gpt.bin; מחיצות רגישות חסומות.", 34));
-            t.Controls.Add(new Label { Text = "מנוע:", Location = new Point(6, 80), Size = new Size(60, 24) });
-            cmbEngineFlash = new ComboBox { Location = new Point(70, 76), Size = new Size(360, 28), DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbEngineDump.SelectedIndexChanged += (s, e) => { if (!engineUiUpdating) SetDefaultEngine(true, cmbEngineDump.SelectedIndex); };
+            // a hidden second combo kept so one engine stays in sync everywhere (SetDefaultEngine updates both)
+            cmbEngineFlash = new ComboBox { Visible = false };
             cmbEngineFlash.Items.AddRange(EngineItems());
             cmbEngineFlash.SelectedIndex = 0;
-            cmbEngineFlash.SelectedIndexChanged += (s, e) => { if (!engineUiUpdating) SetEngineByIndex(cmbEngineFlash.SelectedIndex); };
-            btnFlashEdited = new Button { Text = "⬆ צרוב את תיקיית \"ערוך\"", Location = new Point(6, 120), Size = new Size(260, 42), Font = fBold, BackColor = Color.FromArgb(198, 40, 40), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
-            btnFlashEdited.Click += (s, e) => FlashBack(null, true, null);
-            btnFlashPick = new Button { Text = "צרוב קבצים נבחרים...", Location = new Point(276, 120), Size = new Size(200, 42) };
-            btnFlashPick.Click += (s, e) => FlashPickFiles();
-            // legacy alias
-            btnFlash = new Button { Visible = false };
-            btnFlash.Click += (s, e) => FlashBack(null, true, null);
-            t.Controls.Add(Sub("בחירת מנוע \"SP Flash Tool\" מריצה את SP אוטומטית (Download Only). זה המנוע שעובד עם דרייבר ה-VCOM, גם כשאין UsbDk.", 176));
-            t.Controls.AddRange(new Control[] { cmbEngineFlash, btnFlashEdited, btnFlashPick, btnFlash });
-            return t;
-        }
+            btnDriver = new Button { Text = "דרייבר USB (UsbDk)", Location = new Point(500, 70), Size = new Size(170, 28) };
+            btnDriver.Click += (s, e) => InstallDriver();
+            t.Controls.AddRange(new Control[] { cmbEngineDump, cmbEngineFlash, btnDriver });
 
-        TabPage BuildSpTab()
-        {
-            var t = ToolPage("📲 SP Flash Tool");
-            t.Controls.Add(Head("SP Flash Tool"));
-            t.Controls.Add(Sub("SP Flash Tool היא תוכנה סגורה (אי אפשר לארוז אותה). התקן אותה פעם אחת לתוך התוכנה, ואז אפשר לבחור אותה כמנוע בלשוניות שאיבה/צריבה, או להשתמש בה כאן ישירות.", 34));
-            var btnInstall = new Button { Text = "התקן SP Flash Tool לתוך התוכנה...", Location = new Point(6, 86), Size = new Size(300, 34), Font = fBold };
-            btnInstall.Click += (s, e) => InstallSpIntoTool();
-            var btnDownload = new Button { Text = "הורד SP Flash Tool (אתר רשמי)", Location = new Point(6, 128), Size = new Size(300, 32) };
-            btnDownload.Click += (s, e) => { try { Process.Start(new ProcessStartInfo("https://spflashtool.com/") { UseShellExecute = true }); } catch { } };
-            btnSp = new Button { Text = "▶ צרוב אוטומטית (Download Only)", Location = new Point(6, 178), Size = new Size(300, 40), Font = fBold, BackColor = Color.FromArgb(21, 101, 192), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
-            btnSp.Click += (s, e) => RunSpAuto();
-            var btnManual = new Button { Text = "פתח ידנית (תלחץ Download בעצמך)", Location = new Point(6, 224), Size = new Size(300, 32) };
-            btnManual.Click += (s, e) => OpenInSpTool();
-            var btnGuide = new Button { Text = "מדריך צריבה + גיבוי ReadBack...", Location = new Point(6, 262), Size = new Size(300, 32) };
-            btnGuide.Click += (s, e) => ShowSpGuide();
-            t.Controls.AddRange(new Control[] { btnInstall, btnDownload, btnSp, btnManual, btnGuide });
+            // ---- Dump box
+            var gDump = new GroupBox { Text = "שאיבה מהמכשיר", Location = new Point(6, 110), Size = new Size(430, 220), Font = fBold, ForeColor = CardText };
+            gDump.Controls.Add(new Label { Text = "שואב את כל המחיצות לפרויקט (קריאה בלבד). כבה את המכשיר, לחץ \"שאב\", וחבר בלי כפתורים.", Location = new Point(10, 24), Size = new Size(410, 40), Font = fBase, ForeColor = Color.FromArgb(90, 99, 110) });
+            cbSkipUserdata = new CheckBox { Text = "בלי userdata (מומלץ - מחיצה ענקית עם מידע אישי)", Location = new Point(10, 70), Size = new Size(410, 24), Checked = true, Font = fBase };
+            btnUnlock = new Button { Text = "פתח בוטלודר (mtkclient)...", Location = new Point(10, 104), Size = new Size(240, 34), Font = fBase };
+            btnUnlock.Click += (s, e) => UnlockBootloader();
+            btnDumpGo = new Button { Text = "שאב רום מהמכשיר", Location = new Point(10, 150), Size = new Size(410, 46), Font = fBold, BackColor = Color.FromArgb(21, 101, 192), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            btnDumpGo.Click += (s, e) => DumpRom();
+            btnDump = new Button { Visible = false };   // legacy alias
+            btnDump.Click += (s, e) => DumpRom();
+            gDump.Controls.AddRange(new Control[] { cbSkipUserdata, btnUnlock, btnDumpGo, btnDump });
+
+            // ---- Flash box
+            var gFlash = new GroupBox { Text = "צריבה למכשיר", Location = new Point(446, 110), Size = new Size(430, 220), Font = fBold, ForeColor = CardText };
+            gFlash.Controls.Add(new Label { Text = "צורב את תיקיית \"ערוך\" חזרה למכשיר. גבה לפני. שמות המחיצות נבדקים מול gpt.bin, ומחיצות רגישות חסומות.", Location = new Point(10, 24), Size = new Size(410, 50), Font = fBase, ForeColor = Color.FromArgb(90, 99, 110) });
+            btnFlashEdited = new Button { Text = "צרוב את תיקיית \"ערוך\"", Location = new Point(10, 80), Size = new Size(410, 46), Font = fBold, BackColor = Color.FromArgb(198, 40, 40), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            btnFlashEdited.Click += (s, e) => FlashBack(null, true, null);
+            btnFlashPick = new Button { Text = "צרוב קבצים נבחרים...", Location = new Point(10, 134), Size = new Size(410, 34), Font = fBase };
+            btnFlashPick.Click += (s, e) => FlashPickFiles();
+            btnFlash = new Button { Visible = false };   // legacy alias
+            btnFlash.Click += (s, e) => FlashBack(null, true, null);
+            gFlash.Controls.AddRange(new Control[] { btnFlashEdited, btnFlashPick, btnFlash });
+
+            t.Controls.Add(gDump); t.Controls.Add(gFlash);
             return t;
         }
 
         TabPage BuildToolsTab()
         {
-            var t = ToolPage("🔧 כלים");
+            var t = ToolPage("כלים");
             t.Controls.Add(Head("כלים נוספים"));
             t.Controls.Add(Sub("עורך HEX, יצירת scatter, תכנון super ומידע על קבצים.", 34));
             var btnHex = new Button { Text = "עורך HEX - חיפוש והחלפה...", Location = new Point(6, 76), Size = new Size(280, 34) };
             btnHex.Click += (s, e) => { var f = SelectedFile(); using (var h = new HexForm(f != null ? f.Path : null)) h.ShowDialog(this); };
-            var btnScatter = new Button { Text = "צור scatter לתיקיית \"ערוך\"", Location = new Point(6, 118), Size = new Size(280, 32) };
+            var btnScatter = new Button { Text = "scatter מהקבצים הערוכים (לתיקיית \"ערוך\")", Location = new Point(6, 118), Size = new Size(280, 32) };
             btnScatter.Click += (s, e) => { if (project != null) EditedScatter.Create(project, x => Log(x)); else Msg(this, "בחר פרויקט קודם."); };
-            var btnPlan2 = new Button { Text = "תכנון מפורט של super...", Location = new Point(6, 156), Size = new Size(280, 32) };
+            var btnScatterTool = new Button { Text = "כלי scatter (מ-gpt.bin או מהמכשיר)...", Location = new Point(6, 156), Size = new Size(280, 32) };
+            btnScatterTool.Click += (s, e) => OpenScatterTool();
+            var btnPlan2 = new Button { Text = "תכנון מפורט של super...", Location = new Point(6, 194), Size = new Size(280, 32) };
             btnPlan2.Click += (s, e) => OpenSuperPlan(null);
-            var btnInfo = new Button { Text = "מידע על קובץ...", Location = new Point(6, 194), Size = new Size(280, 32) };
+            var btnInfo = new Button { Text = "מידע על קובץ...", Location = new Point(6, 232), Size = new Size(280, 32) };
             btnInfo.Click += (s, e) => FileInfoTool();
-            var btnHelp = new Button { Text = "מדריך מפורט (F1)", Location = new Point(6, 244), Size = new Size(280, 32) };
+            var btnHelp = new Button { Text = "מדריך מפורט (F1)", Location = new Point(6, 282), Size = new Size(280, 32) };
             btnHelp.Click += (s, e) => { using (var h = new HelpForm()) h.ShowDialog(this); };
-            t.Controls.AddRange(new Control[] { btnHex, btnScatter, btnPlan2, btnInfo, btnHelp });
+            t.Controls.AddRange(new Control[] { btnHex, btnScatter, btnScatterTool, btnPlan2, btnInfo, btnHelp });
             return t;
-        }
-
-        static object[] EngineItems()
-        {
-            return new object[]
-            {
-                "mtkclient - USB (דורש UsbDk)",
-                "mtkclient - דרך COM / VCOM (בלי UsbDk) - מומלץ",
-                "מהיר - USB (דורש UsbDk)",
-                "מהיר - serial / COM (ניסיוני, לא יציב)",
-                "SP Flash Tool (צריבה אוטומטית)"
-            };
         }
 
         NumericUpDown Num(Control parent, string label, int x, int y, int val)
@@ -490,17 +366,66 @@ namespace Ro2rwPc
         {
             if (InvokeRequired) { BeginInvoke(new Action(() => SetProgress(p))); return; }
             prog.Value = Math.Max(0, Math.Min(1000, p));
+            if (!flashActive) prog.Caption = p > 0 && p < 1000 ? (p / 10) + "%" : "";
             if (p > 0 && p < 1000) lblStatus.Text = "מתבצע... " + (p / 10) + "%";
             else if (p >= 1000) lblStatus.Text = "";
+        }
+
+        /// <summary>Starts the green bar for a flash of <paramref name="total"/> partitions.</summary>
+        void BeginFlash(int total)
+        {
+            if (InvokeRequired) { BeginInvoke(new Action(() => BeginFlash(total))); return; }
+            flashActive = true;
+            flashProg = new SpFlashTool.FlashProgress { Total = total };
+            prog.Value = 0; prog.Caption = "ממתין למכשיר...";
+        }
+
+        void EndFlash()
+        {
+            if (InvokeRequired) { BeginInvoke(new Action(EndFlash)); return; }
+            flashActive = false;
+            prog.Caption = flashProg.Done ? "✔ הצריבה הושלמה" : "";
+            prog.Value = flashProg.Done ? 1000 : 0;
+        }
+
+        /// <summary>Feeds one SP log line to the green bar during a flash: partition name, percent and count.</summary>
+        void FeedFlashLine(string line)
+        {
+            if (!flashActive || !SpFlashTool.AdvanceProgress(line, flashProg)) return;
+            if (InvokeRequired) { BeginInvoke(new Action(UpdateFlashBar)); return; }
+            UpdateFlashBar();
+        }
+
+        /// <summary>Refreshes the persistent device strip: the connected unit vs the project's, with a warning color on mismatch.</summary>
+        void UpdateDeviceStrip()
+        {
+            if (lblDevice == null) return;
+            if (InvokeRequired) { BeginInvoke(new Action(UpdateDeviceStrip)); return; }
+            var projDev = project == null ? null : DeviceIds.Load(project.Root);
+            lblDevice.Text = DeviceIds.StripLine(projDev, lastSeenDevice);
+            bool warn = projDev != null && lastSeenDevice != null && !DeviceIds.Same(projDev, lastSeenDevice);
+            lblDevice.ForeColor = warn ? Color.FromArgb(200, 70, 20) : Color.FromArgb(70, 80, 90);
+        }
+
+        void UpdateFlashBar()
+        {
+            // overall = finished partitions + the current one's fraction, scaled to 1000
+            int total = Math.Max(1, flashProg.Total);
+            int done = Math.Max(0, flashProg.Index - 1);
+            prog.Value = (int)(((done * 100.0 + flashProg.Percent) / (total * 100.0)) * 1000);
+            prog.Caption = flashProg.Done ? "✔ הצריבה הושלמה"
+                : flashProg.Partition + "  " + flashProg.Percent + "%  (" + flashProg.Index + "/" + total + ")";
         }
 
         void SetBusy(bool busy)
         {
             if (InvokeRequired) { BeginInvoke(new Action(() => SetBusy(busy))); return; }
-            foreach (var b in new Control[] { btnRun, btnNewProj, btnAddFiles, btnRefresh, cmbProject, lvFiles, btnDump, btnDriver, btnWizard, btnFlash, btnSp, btnDumpGo, btnFlashEdited, btnFlashPick, btnRunRo2rw, btnRunMagisk, btnRunAvb, btnRunLk, cmbEngineDump, cmbEngineFlash, cmbFileRo2rw, cmbFileMagisk, cmbFileAvb, cmbFileLk })
+            foreach (var b in new Control[] { btnRun, btnNewProj, btnAddFiles, btnRefresh, cmbProject, gridFiles, btnDump, btnDriver, btnWizard, btnFlash, btnSp, btnDumpGo, btnFlashEdited, btnFlashPick, cmbEngineDump, cmbEngineFlash, btnFilesAuto, btnFilesNone })
                 if (b != null) b.Enabled = !busy;
             if (menu != null) foreach (ToolStripMenuItem m in menu.Items) if (m.Tag as string != "always") m.Enabled = !busy;
             btnCancel.Enabled = busy;
+            UpdateFilesSummary();
+            UpdateBackupUi();
             UseWaitCursor = busy;
         }
 
@@ -517,7 +442,7 @@ namespace Ro2rwPc
             if (select == null) select = lastProject;
             if (select != null && cmbProject.Items.Contains(select)) cmbProject.SelectedItem = select;
             else if (cmbProject.Items.Count > 0) cmbProject.SelectedIndex = 0;
-            else { project = null; lblProj.Text = "אין פרויקטים. לחץ \"פרויקט חדש\"."; lvFiles.Items.Clear(); }
+            else { project = null; lblProj.Text = "אין פרויקטים. לחץ \"פרויקט חדש\"."; gridFiles.Rows.Clear(); }
         }
 
         void NewProject()
@@ -553,60 +478,12 @@ namespace Ro2rwPc
             {
                 project = Project.Open(name);
                 lblProj.Text = project.Root;
+                UpdateDeviceStrip();
                 RefreshFiles();
+                bkWarned = false; lastVerify = "";
+                SweepBackups(); UpdateBackupUi();
             }
             catch (Exception ex) { Log("שגיאה: " + ex.Message, Color.Tomato); }
-        }
-
-        void RefreshFiles()
-        {
-            lvFiles.Items.Clear();
-            if (project == null) { PopulateFileCombos(); return; }
-            files = project.Scan();
-            foreach (var f in files)
-            {
-                var it = new ListViewItem(new[] { f.Name, f.Kind, Converter.Human(f.Size), Project.ActionName(f.Action), f.Edited ? "✔" : "" }) { Tag = f };
-                if (f.Action == EditAction.None) it.ForeColor = Color.Gray;
-                lvFiles.Items.Add(it);
-                it.Checked = f.Selected;
-            }
-            if (files.Count == 0) Log("הפרויקט ריק. הוסף קבצי רום (super, boot, init_boot, vbmeta, lk...) בלשונית \"פרויקט וקבצים\" או בגרירה.", Color.Khaki);
-            PopulateFileCombos();
-        }
-
-        void PopulateFileCombos()
-        {
-            Fill(cmbFileRo2rw, EditAction.Ro2rw);
-            Fill(cmbFileMagisk, EditAction.Magisk);
-            Fill(cmbFileAvb, EditAction.Vbmeta);
-            Fill(cmbFileLk, EditAction.Lk);
-        }
-
-        void Fill(ComboBox cmb, EditAction action)
-        {
-            if (cmb == null) return;
-            object prev = cmb.SelectedItem;
-            cmb.Items.Clear();
-            foreach (var f in files.Where(f => f.Action == action)) cmb.Items.Add(f);
-            cmb.Items.Add("בחר קובץ מהמחשב...");
-            if (prev is ProjectFile pp && cmb.Items.OfType<ProjectFile>().Any(x => x.Path == pp.Path))
-                cmb.SelectedItem = cmb.Items.OfType<ProjectFile>().First(x => x.Path == pp.Path);
-            else if (cmb.Items.Count > 1) cmb.SelectedIndex = 0;
-            else cmb.SelectedIndex = cmb.Items.Count - 1;
-        }
-
-        string SelectedToolPath(ComboBox cmb)
-        {
-            return cmb != null && cmb.SelectedItem is ProjectFile pf ? pf.Path : null;
-        }
-
-        void SelectAllFiles(bool on)
-        {
-            foreach (ListViewItem it in lvFiles.Items)
-            {
-                var pf = it.Tag as ProjectFile;
-                if (pf != null && pf.Action != EditAction.None) it.Checked = on;
-            }
         }
 
         void PickFiles()
@@ -663,14 +540,13 @@ namespace Ro2rwPc
                 MtkClient.Com = string.IsNullOrEmpty(com) ? null : com.Trim().ToUpperInvariant();
             }
             Log("מנוע: mtkclient דרך COM/VCOM (בלי UsbDk). " + (MtkClient.Com ?? "זיהוי אוטומטי") + ". שאיבה = קריאה בלבד.", Color.LightGreen);
-            UpdateEngineUi();
         }
 
         void SetEngine(MtkEngine e) { SetEngine(e, false); }
 
         void SetEngine(MtkEngine e, bool serial)
         {
-            if (e == MtkEngine.Fast && !FastEngine.Available) { Msg(this, "המנוע המהיר לא מובנה בגרסה הזו. הורד את הגרסה האחרונה מדף המהדורות.", MessageBoxIcon.Warning); UpdateEngineUi(); return; }
+            if (e == MtkEngine.Fast && !FastEngine.Available) { Msg(this, "המנוע המהיר לא מובנה בגרסה הזו. הורד את הגרסה האחרונה מדף המהדורות.", MessageBoxIcon.Warning); return; }
             FastEngine.Sp = false;
             MtkClient.Serial = false;
             FastEngine.Selected = e;
@@ -683,7 +559,6 @@ namespace Ro2rwPc
             if (e == MtkEngine.Mtkclient) Log("מנוע: mtkclient (בטוח).", Color.LightGreen);
             else if (FastEngine.Serial) Log("מנוע: מהיר דרך COM/serial (בלי UsbDk). עובד עם דרייבר ה-VCOM. נסה קודם שאיבה (קריאה בלבד). " + (FastEngine.Com ?? "זיהוי אוטומטי"), Color.Khaki);
             else Log("מנוע: מהיר דרך USB (דורש UsbDk). " + FastEngine.Warning, Color.Khaki);
-            UpdateEngineUi();
         }
 
         void SetEngineSp()
@@ -691,24 +566,6 @@ namespace Ro2rwPc
             FastEngine.Sp = true;
             MtkClient.Serial = false;
             Log("מנוע: SP Flash Tool. צריבה תרוץ אוטומטית דרך SP (Download Only). שאיבה דרך ReadBack של SP (לשונית SP).", Color.Khaki);
-            UpdateEngineUi();
-        }
-
-        int EngineIndex()
-        {
-            if (FastEngine.Sp) return 4;
-            if (FastEngine.Selected == MtkEngine.Mtkclient) return MtkClient.Serial ? 1 : 0;
-            return FastEngine.Serial ? 3 : 2;
-        }
-
-        void UpdateEngineUi()
-        {
-            engineUiUpdating = true;
-            int ix = EngineIndex();
-            if (cmbEngineDump != null) cmbEngineDump.SelectedIndex = ix;
-            if (cmbEngineFlash != null) cmbEngineFlash.SelectedIndex = ix;
-            if (miEngMtk != null) { miEngMtk.Checked = ix == 0; miEngFast.Checked = ix == 2; miEngSerial.Checked = ix == 3; if (miEngMtkSerial != null) miEngMtkSerial.Checked = ix == 1; miEngSp.Checked = ix == 4; }
-            engineUiUpdating = false;
         }
 
         // ============================================================ dump
@@ -716,7 +573,7 @@ namespace Ro2rwPc
 
         int DumpEngine(Project proj, bool skip)
         {
-            if (FastEngine.Sp) throw new InvalidOperationException("לשאיבה דרך SP Flash Tool השתמש בלשונית SP (ReadBack), או בחר מנוע mtkclient / מהיר.");
+            if (FastEngine.Sp) throw new InvalidOperationException("שאיבה דרך SP Flash Tool רצה מ-DumpRomSp, לא מכאן.");
             if (FastEngine.Selected == MtkEngine.Fast)
                 return FastEngine.DumpProject(proj, skip, s => Log(s), SetStatus, () => cancel);
             return new MtkClient { Log = s => Log(s), Status = SetStatus, Cancelled = () => cancel }.DumpProject(proj, skip);
@@ -748,12 +605,8 @@ namespace Ro2rwPc
         void DumpRom()
         {
             if (project == null) { Msg(this, "צור או בחר פרויקט קודם (שם המכשיר)."); return; }
-            if (FastEngine.Sp)
-            {
-                Msg(this, "שאיבה דרך SP Flash Tool נעשית ב-ReadBack (ממשק SP). פותח את המדריך.");
-                ShowSpGuide();
-                return;
-            }
+            if (!ChooseEngine(true)) return;
+            if (FastEngine.Sp) { DumpRomSp(); return; }
             if (!MtkClient.Bundled && !File.Exists(MtkClient.Exe)) { Msg(this, "mtkclient לא מובנה בגרסה הזו. הורד את הגרסה האחרונה מדף המהדורות.", MessageBoxIcon.Warning); return; }
             if (FastEngine.Selected != MtkEngine.Fast && !MtkClient.Serial && !MtkClient.UsbDkInstalled)
             {
@@ -783,8 +636,10 @@ namespace Ro2rwPc
                     Log("");
                     Log("▶ שאיבת רום (" + EngineName() + ") - ממתין למכשיר במצב BROM...");
                     if (FastEngine.Selected == MtkEngine.Fast) Log("  " + FastEngine.Warning, Color.Khaki);
+                    var dumpStart = DateTime.UtcNow;
                     int n = DumpEngine(proj, skip);
                     Log(string.Format("✔ נשאבו {0} מחיצות לתוך הפרויקט ({1})", n, sw.Elapsed.ToString(@"hh\:mm\:ss")));
+                    MakeDumpBackup(proj, dumpStart);
                 }
                 catch (OperationCanceledException) { Log("בוטל.", Color.Khaki); }
                 catch (Exception ex) { Log("✖ " + ex.Message); }
@@ -798,7 +653,7 @@ namespace Ro2rwPc
         {
             if (project == null) { Msg(this, "צור או בחר פרויקט קודם."); return; }
             var sel = files.Where(f => f.Selected && f.Action != EditAction.None).ToList();
-            if (sel.Count == 0) { Msg(this, "לא סומנו קבצים לעריכה (בלשונית \"פרויקט וקבצים\")."); return; }
+            if (sel.Count == 0) { Msg(this, "לא סומנו קבצים לעריכה (סמן עריכה לכל קובץ בטבלה)."); return; }
             int sum = (int)(nS.Value + nV.Value + nP.Value + nSE.Value + nOT.Value);
             if (rbMax.Checked && sum > 100 && sel.Any(f => f.Action == EditAction.Ro2rw)) { Msg(this, "סכום האחוזים ב-RO2RW גדול מ-100%.", MessageBoxIcon.Warning); return; }
             RunEditList(project, sel);
@@ -868,7 +723,7 @@ namespace Ro2rwPc
             st.Ro2rw = new Settings
             {
                 MaxMode = rbMax.Checked, PctS = (int)nS.Value, PctV = (int)nV.Value, PctP = (int)nP.Value, PctSE = (int)nSE.Value, PctOT = (int)nOT.Value,
-                FixedMb = (int)nFixed.Value, SparseOutput = cbSparse.Checked, PatchVendorFstab = cbFstab.Checked, RemoveWifi = cbNoWifi.Checked
+                FixedMb = (int)nFixed.Value, SparseOutput = cbSparse.Checked, PatchVendorFstab = cbFstab.Checked
             };
             st.Magisk = new MagiskOptions { KeepVerity = cbKeepVerity.Checked, KeepForceEncrypt = cbKeepEnc.Checked, Abi = (string)cmbAbi.SelectedItem, RecoveryMode = cbRecovery.Checked, PatchVbmetaFlag = cbPatchVbFlag.Checked };
             st.LkDelay = cbLkDelay.Checked; st.LkText = cbLkText.Checked;
@@ -892,18 +747,8 @@ namespace Ro2rwPc
             mDev.DropDownItems.Add("התקן דרייבר USB (UsbDk)", null, (s, e) => InstallDriver());
             mDev.DropDownItems.Add("התקן SP Flash Tool לתוך התוכנה...", null, (s, e) => InstallSpIntoTool());
             mDev.DropDownItems.Add(new ToolStripSeparator());
-            var mEng = new ToolStripMenuItem("מנוע צריבה / שאיבה");
-            miEngMtk = new ToolStripMenuItem("mtkclient דרך USB (UsbDk)", null, (s, e) => SetEngine(MtkEngine.Mtkclient)) { Checked = true };
-            miEngFast = new ToolStripMenuItem("מנוע מהיר (USB / UsbDk)", null, (s, e) => SetEngine(MtkEngine.Fast, false));
-            miEngSerial = new ToolStripMenuItem("מנוע מהיר דרך COM (serial, בלי UsbDk)", null, (s, e) => SetEngine(MtkEngine.Fast, true));
-            miEngSp = new ToolStripMenuItem("SP Flash Tool", null, (s, e) => SetEngineSp());
-            miEngMtkSerial = new ToolStripMenuItem("mtkclient דרך COM / VCOM (בלי UsbDk) - מומלץ", null, (s, e) => SetEngineMtkSerial());
-            mEng.DropDownItems.Add(miEngMtk);
-            mEng.DropDownItems.Add(miEngMtkSerial);
-            mEng.DropDownItems.Add(miEngFast);
-            mEng.DropDownItems.Add(miEngSerial);
-            mEng.DropDownItems.Add(miEngSp);
-            mDev.DropDownItems.Add(mEng);
+            mDev.DropDownItems.Add("כלי ברירת מחדל לשאיבה...", null, (s, e) => ChooseEngine(true, true));
+            mDev.DropDownItems.Add("כלי ברירת מחדל לצריבה...", null, (s, e) => ChooseEngine(false, true));
             var mView = new ToolStripMenuItem("תצוגה") { Tag = "always" };
             mView.DropDownItems.Add("הגדל (Ctrl +)", null, (s, e) => SetZoom(zoom + 0.1f));
             mView.DropDownItems.Add("הקטן (Ctrl -)", null, (s, e) => SetZoom(zoom - 0.1f));
@@ -944,24 +789,7 @@ namespace Ro2rwPc
                 miFlash.Enabled = project != null && File.Exists(Path.Combine(project.Edited, f.Name));
                 miPlan.Visible = f.Action == EditAction.Ro2rw;
             };
-            lvFiles.ContextMenuStrip = cm;
-        }
-
-        ProjectFile SelectedFile()
-        {
-            if (lvFiles.SelectedItems.Count == 0) return null;
-            return lvFiles.SelectedItems[0].Tag as ProjectFile;
-        }
-
-        void SetActionForSelected(EditAction a)
-        {
-            var f = SelectedFile(); if (f == null) return;
-            f.Action = a; f.Selected = a != EditAction.None;
-            var it = lvFiles.SelectedItems[0];
-            it.SubItems[3].Text = Project.ActionName(a);
-            it.ForeColor = a == EditAction.None ? Color.Gray : CardText;
-            it.Checked = f.Selected;
-            PopulateFileCombos();
+            gridFiles.ContextMenuStrip = cm;
         }
 
         void EditOnlySelected()
@@ -1048,8 +876,9 @@ namespace Ro2rwPc
         }
 
         /// <summary>files == null → whole "ערוך" folder of the project.</summary>
-        void FlashBack(string[] fileList, bool wholeEdited, Action after)
+        void FlashBack(string[] fileList, bool wholeEdited, Action after, bool engineChosen = false)
         {
+            if (!engineChosen && !ChooseEngine(false)) return;
             if (FastEngine.Sp)
             {
                 RunSpAuto();
@@ -1113,6 +942,7 @@ namespace Ro2rwPc
             Project proj;
             try { proj = Project.Open(w.ProjectName); } catch (Exception ex) { Msg(this, ex.Message, MessageBoxIcon.Error); return; }
             LoadProjects(proj.Name);
+            if (w.Source == 0 && !ChooseEngine(true)) return;
             cancel = false; SetBusy(true); SetProgress(0);
             bool handedOff = false;
             worker = new Thread(() =>
@@ -1125,7 +955,7 @@ namespace Ro2rwPc
                     // 1. source
                     if (w.Source == 0)
                     {
-                        if (FastEngine.Sp) { Log("! לשאיבה דרך SP השתמש בלשונית SP. מדלג על שלב השאיבה.", Color.Khaki); }
+                        if (FastEngine.Sp) { Log("! האשף לא שואב דרך SP. שאב מהלשונית \"שאיבה מהמכשיר\" ואז הפעל אותו שוב עם קבצים. מדלג על שלב השאיבה.", Color.Khaki); }
                         else
                         {
                             if (!AskBrom("שאיבת רום מלא לפרויקט \"" + proj.Name + "\":")) { Log("בוטל."); return; }
@@ -1252,10 +1082,6 @@ namespace Ro2rwPc
             Action<Control, string> t = (c, text) => { if (c == null) return; tips.SetToolTip(c, text); c.AccessibleDescription = text; };
             t(btnWizard, "אשף שלב אחרי שלב: פרויקט, מקור, עריכות, גדלים וצריבה (Ctrl+W)");
             t(btnRun, "מבצע את כל הקבצים המסומנים ברשימה. הפלט נשמר בתיקייה \"ערוך\" (Ctrl+E)");
-            t(btnRunRo2rw, "ממיר את קובץ ה-super הנבחר ל-ext4 לקריאה-וכתיבה");
-            t(btnRunMagisk, "עורך את קובץ ה-boot/init_boot הנבחר עם Magisk");
-            t(btnRunAvb, "מכבה את האימות ב-vbmeta הנבחר");
-            t(btnRunLk, "מסיר Orange State ותיקוני bootloader מקובץ ה-lk הנבחר");
             t(btnDumpGo, "שואב את כל המחיצות מהמכשיר לתוך הפרויקט (MediaTek, מצב BROM)");
             t(btnFlashEdited, "צורב את תיקיית \"ערוך\" חזרה למכשיר לפי המנוע הנבחר (Ctrl+F)");
             t(btnFlashPick, "צורב קבצים ספציפיים שתבחר");
@@ -1266,7 +1092,7 @@ namespace Ro2rwPc
             t(btnNewProj, "פרויקט חדש = תיקייה חדשה בשם המכשיר (Ctrl+N)");
             t(btnAddFiles, "מעתיק קבצי רום לפרויקט. המקור לא משתנה (Ctrl+O)");
             t(btnRefresh, "סורק מחדש את קבצי הפרויקט (F5)");
-            t(lvFiles, "סמן קבצים לעריכה. קליק ימני: עריכה של קובץ אחד, שינוי סוג העריכה, צריבה, מידע");
+            t(gridFiles, "סמן לכל קובץ איזו עריכה לבצע. קליק ימני: עריכה של קובץ אחד, צריבה, מידע, HEX");
             t(cmbEngineDump, "המנוע לשאיבה: mtkclient (בטוח), מהיר (USB/serial), או SP Flash Tool (VCOM)");
             t(cmbEngineFlash, "המנוע לצריבה: mtkclient (בטוח), מהיר (USB/serial), או SP Flash Tool (VCOM)");
             t(rbMax, "כל המקום הפנוי ב-super יחולק לפי האחוזים");
@@ -1274,7 +1100,6 @@ namespace Ro2rwPc
             t(nFixed, "כמה MB פנויים להוסיף לכל מחיצה");
             t(cbSparse, "קובץ קטן יותר. מתאים ל-fastboot ול-SP Flash Tool");
             t(cbFstab, "מוסיף שורות ext4 ל-fstab של vendor, כדי שהמערכת תעגן ext4");
-            t(cbNoWifi, "למכשיר מסונן: מוחק את wpa_supplicant מ-vendor כך שאי אפשר להתחבר ל-WiFi (לא נוגע בקובצי XML). גיבוי נשמר. חובה שגם vendor יומר");
             t(btnPlan, "לכל מחיצה: האם להמיר וכמה MB להוסיף, עם מד מקום פנוי");
             t(cmbAbi, "auto מזהה לפי init שב-ramdisk. arm64-v8a = מערכת 64 ביט, armeabi-v7a = מערכת 32 ביט");
             t(cbKeepVerity, "משאיר את dm-verity ב-fstab. בדרך כלל לא מסמנים");
@@ -1389,6 +1214,7 @@ namespace Ro2rwPc
                     CopyDir(srcDir, SpToolDir, () => cancel, f => SetStatus("מעתיק " + f));
                     sptoolPath = Path.Combine(SpToolDir, Path.GetFileName(exe));
                     Log("✔ SP Flash Tool הועתק לתוכנה: " + SpToolDir, Color.LightGreen);
+                    BeginInvoke(new Action(UpdateSpUi));
                 }
                 catch (OperationCanceledException) { Log("בוטל.", Color.Khaki); }
                 catch (Exception ex) { Log("✖ " + ex.Message); }
@@ -1410,12 +1236,12 @@ namespace Ro2rwPc
             }
         }
 
-        void RunSpAuto()
+        void RunSpAuto(bool restore = false)
         {
             if (project == null) { Msg(this, "צור או בחר פרויקט קודם."); return; }
             string scatter = Directory.Exists(project.Edited) ? Directory.GetFiles(project.Edited, "*scatter*.txt").OrderBy(x => x).FirstOrDefault() : null;
-            if (scatter == null) { try { EditedScatter.Create(project, x => Log(x)); } catch { } scatter = Directory.Exists(project.Edited) ? Directory.GetFiles(project.Edited, "*scatter*.txt").OrderBy(x => x).FirstOrDefault() : null; }
-            if (scatter == null) { Msg(this, "לא נמצא scatter בתיקייה \"ערוך\". בצע עריכה, או הוסף את ה-scatter של הקושחה לפרויקט.", MessageBoxIcon.Warning); return; }
+            if (scatter == null) { try { EditedScatter.Create(project, x => Log(x), spChip); } catch { } scatter = Directory.Exists(project.Edited) ? Directory.GetFiles(project.Edited, "*scatter*.txt").OrderBy(x => x).FirstOrDefault() : null; }
+            if (scatter == null) { RunSpByName(restore); return; }
             if (ResolveSpTool() == null)
             {
                 using (var d = new OpenFileDialog { Title = "בחר את flash_tool.exe (או: לשונית SP ← התקן SP לתוך התוכנה)", Filter = "SP Flash Tool|flash_tool*.exe;FlashTool*.exe|כל הקבצים|*.exe" })
@@ -1423,7 +1249,12 @@ namespace Ro2rwPc
             }
             List<SpFlashTool.Rom> roms;
             try { roms = SpFlashTool.EnabledRoms(scatter, project.Edited); } catch (Exception ex) { Msg(this, ex.Message, MessageBoxIcon.Error); return; }
-            if (roms.Count == 0) { Msg(this, "אין מחיצות מסומנות לצריבה ב-scatter.", MessageBoxIcon.Warning); return; }
+            if (restore) roms = SpRestoreRoms(roms);
+            if (roms.Count == 0)
+            {
+                if (File.Exists(Path.Combine(project.Root, "gpt.bin"))) { RunSpByName(restore); return; }
+                Msg(this, "אין מחיצות מסומנות לצריבה ב-scatter.", MessageBoxIcon.Warning); return;
+            }
             string da = SpFlashTool.FindDa(sptoolPath);
             if (da == null)
             {
@@ -1434,32 +1265,42 @@ namespace Ro2rwPc
             string stext = File.ReadAllText(scatter);
             var pm = System.Text.RegularExpressions.Regex.Match(stext, @"platform:\s*(\S+)");
             string platform = pm.Success ? pm.Groups[1].Value : null;
+            if (platform == null || !Regex.IsMatch(platform, @"^MT[0-9]{4}[A-Z]?$")) platform = spChip;
+            if (platform == null)
+            {
+                var chipIn = Prompt("דגם המעבד (למשל MT6765):", "SP Flash Tool");
+                if (string.IsNullOrWhiteSpace(chipIn)) return;
+                platform = chipIn.Trim().ToUpperInvariant();
+            }
             bool ufs = System.Text.RegularExpressions.Regex.IsMatch(stext, @"storage:\s*UFS", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             string cfg;
-            try { cfg = SpFlashTool.BuildConfig(project.Edited, scatter, da, platform, ufs, roms, null); }
+            try { cfg = SpFlashTool.BuildConfig(restore ? project.Root : project.Edited, scatter, da, platform, ufs, roms, null); }
             catch (Exception ex) { Msg(this, ex.Message, MessageBoxIcon.Error); return; }
             if (!Ui.Ask(this,
-                "SP Flash Tool תופעל אוטומטית ותצרוב (Download Only, בלי format):\n" +
+                (restore ? "שחזור מהגיבוי: SP Flash Tool תצרוב את הקבצים המקוריים (Download Only, בלי format):\n" : "SP Flash Tool תופעל אוטומטית ותצרוב (Download Only, בלי format):\n") +
                 string.Join("\n", roms.Select(x => "   • " + x.Name)) + "\n\n" +
                 "DA: " + Path.GetFileName(da) + "\n" +
-                "⚠️ ניסיוני, ותלוי בגרסת SP שלך. גבה את המכשיר. מומלץ לנסות קודם עם vbmeta בלבד.\n\n" +
+                "אזהרה: ניסיוני, ותלוי בגרסת SP שלך. גבה את המכשיר. מומלץ לנסות קודם עם vbmeta בלבד." + DeviceNote(project) + "\n\n" +
                 "להמשיך?", MessageBoxIcon.Warning)) return;
             string com = Prompt("מספר COM של המכשיר (אופציונלי - השאר ריק לזיהוי אוטומטי, למשל COM40):", "SP Flash Tool");
             if (com != null) com = com.Trim();
             cancel = false; SetBusy(true); SetStatus("");
             string ft = sptoolPath;
+            var proj = project;
             worker = new Thread(() =>
             {
+                var start = DateTime.UtcNow;
                 try
                 {
                     Log(""); Log("▶ SP Flash Tool - הפעלה אוטומטית (v5 + console). חבר את המכשיר כבוי כשתתבקש.", Color.DeepSkyBlue);
-                    var runner = new MtkClient { Log = s => Log(s), Status = SetStatus, Cancelled = () => cancel };
+                    BeginFlash(roms.Count);
+                    var runner = new MtkClient { Log = s => { Log(s); FeedFlashLine(s); }, Status = SetStatus, Cancelled = () => cancel };
                     SpFlashTool.Run(ft, cfg, string.IsNullOrEmpty(com) ? null : com, runner);
                     Log("✔ SP Flash Tool סיימה. בדוק שהמכשיר עלה.", Color.LightGreen);
                 }
                 catch (OperationCanceledException) { Log("בוטל.", Color.Khaki); }
                 catch (Exception ex) { Log("✖ " + ex.Message); Log("  אפשר תמיד לצרוב ידנית: לשונית SP ← פתח ידנית.", Color.Khaki); }
-                finally { SetStatus(""); SetBusy(false); }
+                finally { EndFlash(); CheckFlashedDevice(proj, start); SetStatus(""); SetBusy(false); }
             }) { IsBackground = true };
             worker.Start();
         }
@@ -1523,10 +1364,10 @@ namespace Ro2rwPc
                 var kv = new List<string>
                 {
                     "max=" + rbMax.Checked, "s=" + nS.Value, "v=" + nV.Value, "p=" + nP.Value, "se=" + nSE.Value, "ot=" + nOT.Value, "fixed=" + nFixed.Value,
-                    "sparse=" + cbSparse.Checked, "fstab=" + cbFstab.Checked, "nowifi=" + cbNoWifi.Checked, "abi=" + cmbAbi.SelectedItem, "keepv=" + cbKeepVerity.Checked, "keepe=" + cbKeepEnc.Checked,
+                    "sparse=" + cbSparse.Checked, "fstab=" + cbFstab.Checked, "abi=" + cmbAbi.SelectedItem, "keepv=" + cbKeepVerity.Checked, "keepe=" + cbKeepEnc.Checked,
                     "lkdelay=" + cbLkDelay.Checked, "lktext=" + cbLkText.Checked, "skipud=" + cbSkipUserdata.Checked, "project=" + (project != null ? project.Name : ""),
                     "recovery=" + cbRecovery.Checked, "vbflag=" + cbPatchVbFlag.Checked, "lkandroid=" + cmbLkAndroid.SelectedIndex, "vbmode=" + cmbVbMode.SelectedIndex,
-                    "projdir=" + (Project.BaseDirOverride ?? ""), "zoom=" + zoom.ToString(System.Globalization.CultureInfo.InvariantCulture), "engine=" + (FastEngine.Sp ? "sp" : FastEngine.Selected == MtkEngine.Fast ? (FastEngine.Serial ? "serial" : "fast") : (MtkClient.Serial ? "mtkserial" : "mtkclient")), "engcom=" + (FastEngine.Com ?? ""), "mtkcom=" + (MtkClient.Com ?? ""), "sptool=" + (sptoolPath ?? "")
+                    "projdir=" + (Project.BaseDirOverride ?? ""), "zoom=" + zoom.ToString(System.Globalization.CultureInfo.InvariantCulture), "engdump=" + defDump, "engflash=" + defFlash, "engcom=" + (FastEngine.Com ?? ""), "mtkcom=" + (MtkClient.Com ?? ""), "sptool=" + (sptoolPath ?? ""), "spchip=" + (spChip ?? ""), "spufs=" + spUfs, "spcom=" + (spCom ?? ""), "sppart=" + spPart, "skipeng=" + skipEnginePrompt
                 };
                 File.WriteAllLines(SettingsPath, kv);
             }
@@ -1547,12 +1388,12 @@ namespace Ro2rwPc
                 n(nS, "s"); n(nV, "v"); n(nP, "p"); n(nSE, "se"); n(nOT, "ot"); n(nFixed, "fixed");
                 if (d.ContainsKey("sparse")) cbSparse.Checked = b("sparse");
                 if (d.ContainsKey("fstab")) cbFstab.Checked = b("fstab");
-                if (d.ContainsKey("nowifi")) cbNoWifi.Checked = b("nowifi");
                 if (d.ContainsKey("abi") && cmbAbi.Items.Contains(d["abi"])) cmbAbi.SelectedItem = d["abi"];
                 cbKeepVerity.Checked = b("keepv"); cbKeepEnc.Checked = b("keepe");
                 if (d.ContainsKey("lkdelay")) cbLkDelay.Checked = b("lkdelay");
                 if (d.ContainsKey("lktext")) cbLkText.Checked = b("lktext");
                 if (d.ContainsKey("skipud")) cbSkipUserdata.Checked = b("skipud");
+                if (d.ContainsKey("skipeng")) skipEnginePrompt = b("skipeng");
                 if (d.ContainsKey("project")) lastProject = d["project"];
                 cbRecovery.Checked = b("recovery"); cbPatchVbFlag.Checked = b("vbflag");
                 int ix;
@@ -1561,15 +1402,11 @@ namespace Ro2rwPc
                 if (d.ContainsKey("projdir") && d["projdir"].Length > 0 && Directory.Exists(d["projdir"])) Project.BaseDirOverride = d["projdir"];
                 if (d.ContainsKey("engcom") && d["engcom"].Length > 0) FastEngine.Com = d["engcom"];
                 if (d.ContainsKey("mtkcom") && d["mtkcom"].Length > 0) MtkClient.Com = d["mtkcom"];
-                if (d.ContainsKey("engine"))
-                {
-                    if (d["engine"] == "sp") SetEngineSp();
-                    else if (d["engine"] == "mtkserial") SetEngineMtkSerial();
-                    else if (FastEngine.Available && d["engine"] == "serial") SetEngine(MtkEngine.Fast, true);
-                    else if (FastEngine.Available && d["engine"] == "fast") SetEngine(MtkEngine.Fast, false);
-                }
-                UpdateEngineUi();
+                LoadEngineDefaults(d);
                 if (d.ContainsKey("sptool") && d["sptool"].Length > 0) sptoolPath = d["sptool"];
+                if (d.ContainsKey("spchip") && Regex.IsMatch(d["spchip"], @"^MT[0-9]{4}[A-Z]?$")) spChip = d["spchip"];
+                spUfs = b("spufs"); if (d.ContainsKey("spcom")) spCom = d["spcom"].Length > 0 ? d["spcom"] : null;
+                if (d.ContainsKey("sppart") && int.TryParse(d["sppart"], out ix)) spPart = ix;
                 float zz;
                 if (d.ContainsKey("zoom") && float.TryParse(d["zoom"], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out zz) && Math.Abs(zz - 1f) > 0.01f) Shown += (s2, e2) => SetZoom(zz);
             }
