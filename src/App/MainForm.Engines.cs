@@ -11,7 +11,7 @@ namespace Ro2rwPc
     // Dump and flash each have their own default tool; before every operation a window lets the user switch tool.
     public sealed partial class MainForm
     {
-        const int PageSp = 3;
+        const int PageSp = 2;
         int defDump, defFlash;
         bool skipEnginePrompt;   // "don't ask again": use the saved default tool without the picker
         Panel spMissing, spReady;
@@ -53,12 +53,13 @@ namespace Ro2rwPc
         void SetDefaultEngine(bool forDump, int idx)
         {
             if (idx < 0 || idx >= EngineCatalog.All.Length) return;
-            if (forDump) defDump = idx; else defFlash = idx;
+            // one engine for all actions: choosing for dump or flash sets both, and both dropdowns follow
+            defDump = defFlash = idx;
             engineUiUpdating = true;
             try
             {
-                var c = forDump ? cmbEngineDump : cmbEngineFlash;
-                if (c != null && idx < c.Items.Count) c.SelectedIndex = idx;
+                if (cmbEngineDump != null && idx < cmbEngineDump.Items.Count) cmbEngineDump.SelectedIndex = idx;
+                if (cmbEngineFlash != null && idx < cmbEngineFlash.Items.Count) cmbEngineFlash.SelectedIndex = idx;
             }
             finally { engineUiUpdating = false; }
         }

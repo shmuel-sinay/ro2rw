@@ -52,7 +52,7 @@ namespace Ro2rwPc
             gridFiles = BuildGrid();
             page.Controls.Add(gridFiles, 0, 2);
 
-            // the four edit options side by side, each a bordered card with its settings always visible
+            // the four edit options: collapsed to one line by default; a toggle expands them to bordered cards side by side
             var opts = new[]
             {
                 new { Title = "Root (Magisk)", Build = (Action<Control>)BuildMagiskOptions },
@@ -60,7 +60,7 @@ namespace Ro2rwPc
                 new { Title = "Orange State (LK)", Build = (Action<Control>)BuildLkOptions },
                 new { Title = "הוספת מקום (RO2RW)", Build = (Action<Control>)BuildRo2rwOptions },
             };
-            var cards = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = opts.Length, RowCount = 1, RightToLeft = RightToLeft.Yes };
+            var cards = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = opts.Length, RowCount = 1, RightToLeft = RightToLeft.Yes, Visible = false };
             cards.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             for (int i = 0; i < opts.Length; i++)
             {
@@ -72,7 +72,22 @@ namespace Ro2rwPc
                 card.Controls.Add(body); card.Controls.Add(title);
                 cards.Controls.Add(card, i, 0);
             }
-            page.Controls.Add(cards, 0, 3);
+            var toggle = new LinkLabel { Dock = DockStyle.Top, Height = 28, Text = "▸ אפשרויות עריכה: Root · AVB · LK · מקום", Font = fBold, LinkColor = Color.FromArgb(31, 41, 51), ActiveLinkColor = Color.FromArgb(21, 101, 192), LinkBehavior = LinkBehavior.HoverUnderline, TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(4, 0, 4, 0) };
+            var optsHost = new Panel { Dock = DockStyle.Fill };
+            optsHost.Controls.Add(cards); optsHost.Controls.Add(toggle);
+            var rowGrid = page.RowStyles[2];
+            var rowOpts = page.RowStyles[3];
+            rowGrid.SizeType = SizeType.Percent; rowGrid.Height = 100;   // collapsed: the grid takes the space
+            rowOpts.SizeType = SizeType.Absolute; rowOpts.Height = 34;
+            toggle.LinkClicked += (s, e) =>
+            {
+                bool open = !cards.Visible;
+                cards.Visible = open;
+                toggle.Text = (open ? "▾" : "▸") + " אפשרויות עריכה: Root · AVB · LK · מקום";
+                if (open) { rowGrid.SizeType = SizeType.Percent; rowGrid.Height = 56; rowOpts.SizeType = SizeType.Percent; rowOpts.Height = 44; }
+                else { rowGrid.SizeType = SizeType.Percent; rowGrid.Height = 100; rowOpts.SizeType = SizeType.Absolute; rowOpts.Height = 34; }
+            };
+            page.Controls.Add(optsHost, 0, 3);
 
             var foot = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 6, RowCount = 1, Padding = new Padding(0, 12, 0, 10) };
             foot.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));

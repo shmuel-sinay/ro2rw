@@ -105,20 +105,18 @@ namespace Ro2rwPc
             // pages are tab pages with the headers hidden; the rail on the side picks the page
             tabs = new TabControl { Dock = DockStyle.Fill, RightToLeftLayout = true, Appearance = TabAppearance.FlatButtons, SizeMode = TabSizeMode.Fixed, ItemSize = new Size(0, 1), Padding = new Point(0, 0), Margin = new Padding(0) };
             tabs.TabPages.Add(BuildFilesEditTab()); // 0
-            tabs.TabPages.Add(BuildDumpTab());    // 1
-            tabs.TabPages.Add(BuildFlashTab());   // 2
-            tabs.TabPages.Add(BuildSpTab());      // 3
-            tabs.TabPages.Add(BuildToolsTab());   // 4
-            tabs.TabPages.Add(BuildBackupTab());  // 5
+            tabs.TabPages.Add(BuildDeviceTab());  // 1 (merged dump + flash)
+            tabs.TabPages.Add(BuildSpTab());      // 2
+            tabs.TabPages.Add(BuildToolsTab());   // 3
+            tabs.TabPages.Add(BuildBackupTab());  // 4
             rail = new StepRail { Dock = DockStyle.Fill };
             rail.AddHeader("תהליך עבודה");
-            rail.Add("שאיבה מהמכשיר", "גיבוי לפרויקט", 1, 1);
+            rail.Add("מכשיר", "שאיבה וצריבה", 1, 1);
             rail.Add("קבצים ועריכה", "Root, AVB, LK, מקום", 2, 0);
-            rail.Add("צריבה למכשיר", "", 3, 2);
             rail.AddHeader("ניהול");
-            rail.Add("גיבוי ושחזור", "", 0, 5);
-            rail.Add("SP Flash Tool", "", 0, 3);
-            rail.Add("כלים נוספים", "", 0, 4);
+            rail.Add("גיבוי ושחזור", "", 0, 4);
+            rail.Add("SP Flash Tool", "", 0, 2);
+            rail.Add("כלים נוספים", "", 0, 3);
             rail.SelectedChanged += (s, e) => { if (rail.SelectedPage >= 0) { tabs.SelectedIndex = rail.SelectedPage; if (rail.SelectedPage == PageSp) UpdateSpUi(); } };
             rail.Select(0);
             var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
@@ -208,50 +206,49 @@ namespace Ro2rwPc
             return b;
         }
 
-        TabPage BuildDumpTab()
+        // one "Device" page: shared engine on top, then a Dump box and a Flash box side by side.
+        TabPage BuildDeviceTab()
         {
-            var t = ToolPage("שאיבה");
-            t.Controls.Add(Head("שאיבת רום מהמכשיר"));
-            t.Controls.Add(Sub("שואב את כל המחיצות מהמכשיר (MediaTek) לתוך הפרויקט, בשמות המחיצות, ויוצר scatter. שאיבה היא קריאה בלבד - לא משנה דבר במכשיר. לפני כל שאיבה תוכל להחליף כלי.", 34));
-            t.Controls.Add(new Label { Text = "כלי ברירת מחדל:", Location = new Point(6, 76), Size = new Size(120, 24) });
-            cmbEngineDump = new ComboBox { Location = new Point(130, 72), Size = new Size(420, 28), DropDownStyle = ComboBoxStyle.DropDownList };
+            var t = ToolPage("מכשיר");
+            t.Controls.Add(Head("מכשיר - שאיבה וצריבה"));
+            t.Controls.Add(Sub("הכלי משמש לשאיבה ולצריבה (SP מהיר; mtkclient איטי). פתיחת בוטלודר תמיד רצה דרך mtkclient, בלי קשר לבחירה. שאיבה היא קריאה בלבד; בצריבה מחיצות רגישות חסומות.", 34));
+            t.Controls.Add(new Label { Text = "כלי שאיבה/צריבה:", Location = new Point(6, 74), Size = new Size(130, 24), Font = fBold });
+            cmbEngineDump = new ComboBox { Location = new Point(144, 70), Size = new Size(350, 28), DropDownStyle = ComboBoxStyle.DropDownList };
             cmbEngineDump.Items.AddRange(EngineItems());
             cmbEngineDump.SelectedIndex = 0;
-            cmbEngineDump.SelectedIndexChanged += (s, e) => { if (!engineUiUpdating) defDump = cmbEngineDump.SelectedIndex; };
-            cbSkipUserdata = new CheckBox { Text = "בלי userdata (מומלץ - מחיצה ענקית עם מידע אישי)", Location = new Point(6, 112), Size = new Size(460, 24), Checked = true };
-            t.Controls.Add(Sub("איך: כבה את המכשיר לגמרי, לחץ \"שאב\", ואז החזק את לחצני העוצמה וחבר כבל. אל תנתק עד הסוף.", 148));
-            btnDriver = new Button { Text = "התקן דרייבר USB (UsbDk)", Location = new Point(6, 190), Size = new Size(230, 32) };
-            btnDriver.Click += (s, e) => InstallDriver();
-            // legacy alias so existing code paths keep working
-            btnDump = new Button { Visible = false };
-            btnDump.Click += (s, e) => DumpRom();
-            btnUnlock = new Button { Text = "פתח בוטלודר...", Location = new Point(250, 190), Size = new Size(230, 32) };
-            btnUnlock.Click += (s, e) => UnlockBootloader();
-            t.Controls.AddRange(new Control[] { cmbEngineDump, cbSkipUserdata, btnDriver, btnUnlock, btnDump });
-            btnDumpGo = RunButton(t, "שאב רום מהמכשיר", (s, e) => DumpRom());
-            btnDumpGo.BackColor = Color.FromArgb(21, 101, 192);
-            return t;
-        }
-
-        TabPage BuildFlashTab()
-        {
-            var t = ToolPage("צריבה");
-            t.Controls.Add(Head("צריבה חזרה למכשיר"));
-            t.Controls.Add(Sub("צורב את הקבצים הערוכים חזרה למכשיר. גבה את המכשיר לפני הצריבה. שמות המחיצות נבדקים מול gpt.bin; מחיצות רגישות חסומות. לפני כל צריבה תוכל להחליף כלי.", 34));
-            t.Controls.Add(new Label { Text = "כלי ברירת מחדל:", Location = new Point(6, 80), Size = new Size(120, 24) });
-            cmbEngineFlash = new ComboBox { Location = new Point(130, 76), Size = new Size(420, 28), DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbEngineDump.SelectedIndexChanged += (s, e) => { if (!engineUiUpdating) SetDefaultEngine(true, cmbEngineDump.SelectedIndex); };
+            // a hidden second combo kept so one engine stays in sync everywhere (SetDefaultEngine updates both)
+            cmbEngineFlash = new ComboBox { Visible = false };
             cmbEngineFlash.Items.AddRange(EngineItems());
             cmbEngineFlash.SelectedIndex = 0;
-            cmbEngineFlash.SelectedIndexChanged += (s, e) => { if (!engineUiUpdating) defFlash = cmbEngineFlash.SelectedIndex; };
-            btnFlashEdited = new Button { Text = "צרוב את תיקיית \"ערוך\"", Location = new Point(6, 120), Size = new Size(260, 42), Font = fBold, BackColor = Color.FromArgb(198, 40, 40), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            btnDriver = new Button { Text = "דרייבר USB (UsbDk)", Location = new Point(500, 70), Size = new Size(170, 28) };
+            btnDriver.Click += (s, e) => InstallDriver();
+            t.Controls.AddRange(new Control[] { cmbEngineDump, cmbEngineFlash, btnDriver });
+
+            // ---- Dump box
+            var gDump = new GroupBox { Text = "שאיבה מהמכשיר", Location = new Point(6, 110), Size = new Size(430, 220), Font = fBold, ForeColor = CardText };
+            gDump.Controls.Add(new Label { Text = "שואב את כל המחיצות לפרויקט (קריאה בלבד). כבה את המכשיר, לחץ \"שאב\", וחבר בלי כפתורים.", Location = new Point(10, 24), Size = new Size(410, 40), Font = fBase, ForeColor = Color.FromArgb(90, 99, 110) });
+            cbSkipUserdata = new CheckBox { Text = "בלי userdata (מומלץ - מחיצה ענקית עם מידע אישי)", Location = new Point(10, 70), Size = new Size(410, 24), Checked = true, Font = fBase };
+            btnUnlock = new Button { Text = "פתח בוטלודר (mtkclient)...", Location = new Point(10, 104), Size = new Size(240, 34), Font = fBase };
+            btnUnlock.Click += (s, e) => UnlockBootloader();
+            btnDumpGo = new Button { Text = "שאב רום מהמכשיר", Location = new Point(10, 150), Size = new Size(410, 46), Font = fBold, BackColor = Color.FromArgb(21, 101, 192), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            btnDumpGo.Click += (s, e) => DumpRom();
+            btnDump = new Button { Visible = false };   // legacy alias
+            btnDump.Click += (s, e) => DumpRom();
+            gDump.Controls.AddRange(new Control[] { cbSkipUserdata, btnUnlock, btnDumpGo, btnDump });
+
+            // ---- Flash box
+            var gFlash = new GroupBox { Text = "צריבה למכשיר", Location = new Point(446, 110), Size = new Size(430, 220), Font = fBold, ForeColor = CardText };
+            gFlash.Controls.Add(new Label { Text = "צורב את תיקיית \"ערוך\" חזרה למכשיר. גבה לפני. שמות המחיצות נבדקים מול gpt.bin, ומחיצות רגישות חסומות.", Location = new Point(10, 24), Size = new Size(410, 50), Font = fBase, ForeColor = Color.FromArgb(90, 99, 110) });
+            btnFlashEdited = new Button { Text = "צרוב את תיקיית \"ערוך\"", Location = new Point(10, 80), Size = new Size(410, 46), Font = fBold, BackColor = Color.FromArgb(198, 40, 40), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
             btnFlashEdited.Click += (s, e) => FlashBack(null, true, null);
-            btnFlashPick = new Button { Text = "צרוב קבצים נבחרים...", Location = new Point(276, 120), Size = new Size(200, 42) };
+            btnFlashPick = new Button { Text = "צרוב קבצים נבחרים...", Location = new Point(10, 134), Size = new Size(410, 34), Font = fBase };
             btnFlashPick.Click += (s, e) => FlashPickFiles();
-            // legacy alias
-            btnFlash = new Button { Visible = false };
+            btnFlash = new Button { Visible = false };   // legacy alias
             btnFlash.Click += (s, e) => FlashBack(null, true, null);
-            t.Controls.Add(Sub("בחירת SP Flash Tool מריצה אותו אוטומטית (Download Only). הוא עובד עם דרייבר ה-VCOM גם בלי UsbDk.", 176));
-            t.Controls.AddRange(new Control[] { cmbEngineFlash, btnFlashEdited, btnFlashPick, btnFlash });
+            gFlash.Controls.AddRange(new Control[] { btnFlashEdited, btnFlashPick, btnFlash });
+
+            t.Controls.Add(gDump); t.Controls.Add(gFlash);
             return t;
         }
 
