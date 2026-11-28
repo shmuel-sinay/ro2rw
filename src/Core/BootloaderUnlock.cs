@@ -40,6 +40,9 @@ namespace Ro2rwPc
                 "! מומלץ לגבות לפני.",
         };
 
+        /// <summary>Which transport the bootloader unlock uses, by the dump-engine index: only "mtkclient over USB" (0) is UsbDk; every other choice uses the COM/VCOM port, which is what works when UsbDk fails.</summary>
+        public static bool UsesSerial(int engineIndex) { return engineIndex != 0; }
+
         public static readonly UnlockMethod MtkLock = new UnlockMethod
         {
             Name = "mtkclient (DA, seccfg lock)",

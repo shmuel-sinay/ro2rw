@@ -343,6 +343,8 @@ static class TestMain
                             show(SpFlashTool.ParseFlashResult("Wait for device. Plug in USB.\nConnect port: COM11\nAll command exec done!\nDisconnect!\n")));
                         Console.WriteLine("sphint:" + string.Join("|", new[] { "Failed to Connect DA: STATUS_PRELOADER_INVALID(-1073545212)", "Download result: STATUS_SEC_IMG_TYPE_MISMATCH(-1)", "ERROR : STATUS_READ_DATA_EXCEPTION (0xC0050007)", "STATUS_BROM_CMD_STARTCMD_FAIL", "all fine" }.Select(l => SpFlashTool.Hint(l) == null ? "-" : SpFlashTool.Hint(l).Contains("BROM") ? "brom" : SpFlashTool.Hint(l).Contains("אפסים") ? "zero" : SpFlashTool.Hint(l).Contains("כבל") ? "cable" : "other")));
                         Console.WriteLine("spargs:" + SpFlashTool.ConsoleArgs("c.xml", null, true) + "|" + SpFlashTool.ConsoleArgs("c.xml", "COM5", false));
+                        // unlock must use the same transport the user picked for dumps: only "mtkclient over USB" (index 0) is UsbDk; the rest go through the COM/VCOM port.
+                        Console.WriteLine("unlocktransport:" + string.Join(",", new[] { 0, 1, 3, 4 }.Select(i => BootloaderUnlock.UsesSerial(i) ? "serial" : "usb")));
                         return 0;
                     }
                 case "deviceid":

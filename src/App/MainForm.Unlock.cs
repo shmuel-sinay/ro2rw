@@ -15,6 +15,10 @@ namespace Ro2rwPc
         {
             var choice = AskUnlockChoice();
             if (choice == null) return;
+            // the unlock runs through mtkclient, so apply the same transport the user picked for dumps.
+            // picking the engine in the combo only stored defDump; here is where it actually takes effect (and prompts for COM).
+            if (BootloaderUnlock.UsesSerial(defDump)) SetEngineMtkSerial(); else MtkClient.Serial = false;
+            Log("  פתיחה דרך " + (MtkClient.Serial ? "COM/VCOM" + (string.IsNullOrEmpty(MtkClient.Com) ? " (זיהוי אוטומטי)" : " " + MtkClient.Com) : "USB (UsbDk)"), Color.Gray);
             var methods = BootloaderUnlock.Order(choice.Value);
             var text = new StringBuilder("פתיחת בוטלודר. הדרך שנבחרה:\n\n");
             foreach (var m in methods) text.Append("• " + m.Name + "\n" + m.Warning + "\n\n");

@@ -55,6 +55,12 @@
 | 27.11, פתיחה ואז צריבה; המכשיר שלא מגיב | mtkclient | Samsung `R31BAB` | ME_ID `7FF7…`, CID `150100523331424142065459dcb0a2df` |
 | 28.11, השאיבה התקינה | SP | Samsung `GE6BMB` | CID `150100474536424d42030ba390ae35e7` |
 
+## פתיחת בוטלודר (תוקן ואומת 28.11)
+- הכפתור "פתח בוטלודר" התעלם מבחירת הכלי בתפריט (היא רק שמרה ברירת מחדל), ולכן תמיד רץ דרך UsbDk, שנכשל במחשב הזה ("Operation not supported", handshake נכשל בלולאה).
+- עכשיו הפתיחה מחילה את אותו transport שנבחר לשאיבה: `BootloaderUnlock.UsesSerial(defDump)` (רק "mtkclient דרך USB" = UsbDk; כל השאר = COM/VCOM), ושואלת על COM כמו בשאיבה.
+- **אומת על חומרה:** m393 (R31BAB, ME_ID 7FF7…) נפתח דרך `mtk da seccfg unlock --serialport` על COM9: `Successfully wrote seccfg`, V4 Lockstate.
+- כלל: במחשב הזה UsbDk לא עובד. להשתמש תמיד ב-"mtkclient דרך COM/VCOM".
+
 ## עוד לא נעשה
 - הוספת preloader ל-scatter המינימלי, כדי ש-SP יעבוד גם במצב BROM. צריך לבדוק את זה על חומרה.
 - בדיקת ה-e2e `S3` נכשלת, כי הקבצים המדומים שלה (`new byte[1000]`) הם אפסים, והשמירה החדשה חוסמת אותם. הבדיקה לא שונתה, כי זה מחכה לאישור.

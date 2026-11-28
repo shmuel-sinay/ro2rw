@@ -90,5 +90,6 @@ check "device id: CID from mtkclient, maker names, no CID" "didmtk:1501005233314
 check "device id: newest SP log since the run started" "didlogs:150100474536424d42030ba390ae35e7|Samsung|GE6BMB;null" "$(did didlogs)"
 check "device id: project without one" "didnone:null" "$(did didnone)"
 check "device id: saved with the project, compared" "didsave:150100474536424d42030ba390ae35e7|Samsung|GE6BMB;True,False,False" "$(did didsave)"
+check "unlock uses the chosen transport (only index 0 is UsbDk)" "unlocktransport:usb,serial,serial,serial" "$(sft unlocktransport)"
 echo "Ran $n logic tests, $fail failed"
 [ $fail -eq 0 ]
