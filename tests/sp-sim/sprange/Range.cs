@@ -49,6 +49,8 @@ static class RangeTool
             Thread.Sleep(5000);
         }
         File.WriteAllText(Path.Combine(dir, "range_log.txt"), log.ToString(), new UTF8Encoding(true));
+        var id = DeviceIds.FromSpLogs(DeviceIds.SpLogRoot, DateTime.UtcNow - sw.Elapsed);
+        if (id != null) { DeviceIds.Save(dir, id); Console.WriteLine("device: " + id); } else Console.WriteLine("device: unknown (no CID in SP's log)");
         SpDump.Join(pieces, full, len);
         if (!File.Exists(full)) { Console.WriteLine("no dump file"); return 1; }
         Console.WriteLine("full.bin: " + new FileInfo(full).Length + " bytes (expected " + len + ")");

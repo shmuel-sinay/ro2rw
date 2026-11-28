@@ -84,5 +84,11 @@ check "all-zero image (empty slot) is not flashed" "zeroimg:True,True" "$(sft ze
 check "SP result: success / half-flash / nothing written" "spresult:True|protect2||False;False|boot_a,boot_b|STATUS_SEC_IMG_TYPE_MISMATCH|False;False|||True" "$(sft spresult)"
 check "SP errors get a plain hint" "sphint:brom|zero|cable|cable|-" "$(sft sphint)"
 check "SP console args redirect the log (-r), -b only reboots" 'spargs:-r -b -i "c.xml"|-r -i "c.xml" -p COM5' "$(sft spargs)"
+did() { rm -rf "$SD"; mkdir -p "$SD"; $T deviceid "$SD" | tr -d '\r' | grep "^$1:" | head -1; }
+check "device id: eMMC CID from SP's log" "didsp:150100474536424d42030ba390ae35e7|Samsung|GE6BMB" "$(did didsp)"
+check "device id: CID from mtkclient, maker names, no CID" "didmtk:150100523331424142065459dcb0a2df|Samsung|R31BAB;90014a484247346132a0b1c2d3e4f5a6|SK hynix|HBG4a2;null" "$(did didmtk)"
+check "device id: newest SP log since the run started" "didlogs:150100474536424d42030ba390ae35e7|Samsung|GE6BMB;null" "$(did didlogs)"
+check "device id: project without one" "didnone:null" "$(did didnone)"
+check "device id: saved with the project, compared" "didsave:150100474536424d42030ba390ae35e7|Samsung|GE6BMB;True,False,False" "$(did didsave)"
 echo "Ran $n logic tests, $fail failed"
 [ $fail -eq 0 ]

@@ -231,6 +231,7 @@ namespace Ro2rwPc
                     if (moved.Count == 0) throw new IOException("לא נשאבה אף מחיצה.");
                     string sc = WriteDeviceScatter(proj, gpt, plan.Platform, plan.Ufs);
                     Log(string.Format("✔ נשאבו {0} מחיצות לתוך הפרויקט ({1}). scatter: {2}", moved.Count, sw.Elapsed.ToString(@"hh\:mm\:ss"), Path.GetFileName(sc)), Color.LightGreen);
+                    RecordDevice(proj, dumpStart);
                     MakeDumpBackup(proj, dumpStart);
                 }
                 catch (OperationCanceledException) { Log("בוטל.", Color.Khaki); }
@@ -243,6 +244,33 @@ namespace Ro2rwPc
                 }
             }) { IsBackground = true };
             worker.Start();
+        }
+
+        // ============================================================ which physical unit (eMMC CID from SP's own log)
+        void RecordDevice(Project proj, DateTime sinceUtc)
+        {
+            var id = DeviceIds.FromSpLogs(DeviceIds.SpLogRoot, sinceUtc);
+            if (id == null) { Log("! לא נמצא מזהה מכשיר (CID) בלוג של SP - לא יהיה אפשר לוודא שהצריבה חוזרת לאותו מכשיר.", Color.Khaki); return; }
+            var old = DeviceIds.Load(proj.Root);
+            if (old != null && !DeviceIds.Same(old, id)) Log("! הפרויקט הכיל שאיבה ממכשיר אחר (" + old + "). מעכשיו הוא שייך ל: " + id, Color.Khaki);
+            DeviceIds.Save(proj.Root, id);
+            Log("מכשיר: " + id);
+        }
+
+        string DeviceNote(Project proj)
+        {
+            var id = proj == null ? null : DeviceIds.Load(proj.Root);
+            return id == null ? "\n\nלא ידוע מאיזה מכשיר נשאבו הקבצים בפרויקט הזה." : "\n\nהקבצים בפרויקט נשאבו מ: " + id + "\nצרוב רק על המכשיר הזה.";
+        }
+
+        void CheckFlashedDevice(Project proj, DateTime sinceUtc)
+        {
+            var id = DeviceIds.FromSpLogs(DeviceIds.SpLogRoot, sinceUtc);
+            if (id == null) return;
+            var mine = proj == null ? null : DeviceIds.Load(proj.Root);
+            if (mine != null && !DeviceIds.Same(mine, id))
+                Log("✖ המכשיר שחובר (" + id + ") אינו המכשיר שממנו נשאבו הקבצים (" + mine + "). מחיצות ייחודיות לא נצרבו, אבל בדוק שזה אותו דגם ואותה גרסה.", Color.OrangeRed);
+            else Log("מכשיר: " + id);
         }
 
         static void MoveInto(Project proj, string src, string name)
@@ -300,16 +328,18 @@ namespace Ro2rwPc
             }
             if (!Ui.Ask(this,
                 (restore ? "שחזור מהגיבוי" : "צריבה") + " דרך SP Flash Tool לפי שם מחיצה (בלי scatter, Download Only, בלי format):\n" +
-                string.Join("\n", items.Select(i => "   • " + i.Partition + "  ←  " + Path.GetFileName(i.File))) + "\n\nDA: " + Path.GetFileName(da) + "\n\nלהמשיך?", MessageBoxIcon.Warning)) return;
+                string.Join("\n", items.Select(i => "   • " + i.Partition + "  ←  " + Path.GetFileName(i.File))) + "\n\nDA: " + Path.GetFileName(da) + DeviceNote(project) + "\n\nלהמשיך?", MessageBoxIcon.Warning)) return;
             string com = Prompt("מספר COM של המכשיר (אופציונלי - השאר ריק לזיהוי אוטומטי, למשל COM40):", "SP Flash Tool");
             if (com != null) com = com.Trim();
             string cfg;
             try { cfg = SpDump.BuildByNameFlashConfig(folder, da, chip, ufs, string.IsNullOrEmpty(com) ? null : com, items.Select(i => new KeyValuePair<string, string>(i.Partition, i.File)).ToList()); }
             catch (Exception ex) { Msg(this, ex.Message, MessageBoxIcon.Error); return; }
             string ft = sptoolPath;
+            var proj = project;
             cancel = false; SetBusy(true); SetStatus("");
             worker = new Thread(() =>
             {
+                var start = DateTime.UtcNow;
                 try
                 {
                     Log(""); Log("▶ SP Flash Tool - צריבה לפי שם מחיצה. חבר את המכשיר כבוי כשתתבקש.", Color.DeepSkyBlue);
@@ -319,7 +349,7 @@ namespace Ro2rwPc
                 }
                 catch (OperationCanceledException) { Log("בוטל.", Color.Khaki); }
                 catch (Exception ex) { Log("✖ " + ex.Message); }
-                finally { SetStatus(""); SetBusy(false); }
+                finally { CheckFlashedDevice(proj, start); SetStatus(""); SetBusy(false); }
             }) { IsBackground = true };
             worker.Start();
         }

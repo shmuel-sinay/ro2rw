@@ -345,6 +345,30 @@ static class TestMain
                         Console.WriteLine("spargs:" + SpFlashTool.ConsoleArgs("c.xml", null, true) + "|" + SpFlashTool.ConsoleArgs("c.xml", "COM5", false));
                         return 0;
                     }
+                case "deviceid":
+                    {
+                        // deviceid <emptyDir>: the unit's eMMC CID from SP's own log and from mtkclient, saved with a dump and compared later
+                        string dir = a[1]; Directory.CreateDirectory(dir);
+                        Func<DeviceId, string> show = d => d == null ? "null" : d.Cid + "|" + d.Maker + "|" + d.Product;
+                        var sp = DeviceIds.Parse("[00000438] [21:44:09:983754] [info] EMMC: cid[0x47000115 0x4d423645 0xa30b0342 0xe735ae90] fwver[0x0] #(device_instance.cpp, line:1235)");
+                        var mtk = DeviceIds.Parse("DAXFlash - EMMC CID:        150100523331424142065459dcb0a2df");
+                        var hynix = DeviceIds.Parse("EMMC CID: 90014a484247346132a0b1c2d3e4f5a6");
+                        Console.WriteLine("didsp:" + show(sp));
+                        Console.WriteLine("didmtk:" + show(mtk) + ";" + show(hynix) + ";" + show(DeviceIds.Parse("nothing here")));
+                        string logs = Path.Combine(dir, "SP_FT_Logs"), old = Path.Combine(logs, "SP_FT_Dump_old"), now = Path.Combine(logs, "SP_FT_Dump_new");
+                        Directory.CreateDirectory(old); Directory.CreateDirectory(now);
+                        File.WriteAllText(Path.Combine(old, "GLB_1.log"), "EMMC: cid[0x900a0000 0x00000000 0x00000000 0x00000000]");
+                        File.WriteAllText(Path.Combine(now, "GLB_2.log"), "x\n[info] EMMC: cid[0x47000115 0x4d423645 0xa30b0342 0xe735ae90] fwver[0x0]\n");
+                        var since = DateTime.UtcNow.AddMinutes(-1);
+                        File.SetLastWriteTimeUtc(Path.Combine(old, "GLB_1.log"), DateTime.UtcNow.AddHours(-3)); Directory.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddHours(-3));
+                        Console.WriteLine("didlogs:" + show(DeviceIds.FromSpLogs(logs, since)) + ";" + show(DeviceIds.FromSpLogs(logs, DateTime.UtcNow.AddHours(1))));
+                        string proj = Path.Combine(dir, "proj"); Directory.CreateDirectory(proj);
+                        Console.WriteLine("didnone:" + show(DeviceIds.Load(proj)));
+                        DeviceIds.Save(proj, sp);
+                        var back = DeviceIds.Load(proj);
+                        Console.WriteLine("didsave:" + show(back) + ";" + DeviceIds.Same(back, sp) + "," + DeviceIds.Same(back, mtk) + "," + DeviceIds.Same(null, sp));
+                        return 0;
+                    }
                 case "unlock":
                     {
                         var order = BootloaderUnlock.Order().Select(m => m.Name).ToArray();

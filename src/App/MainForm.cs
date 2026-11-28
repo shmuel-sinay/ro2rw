@@ -1229,14 +1229,16 @@ namespace Ro2rwPc
                 (restore ? "שחזור מהגיבוי: SP Flash Tool תצרוב את הקבצים המקוריים (Download Only, בלי format):\n" : "SP Flash Tool תופעל אוטומטית ותצרוב (Download Only, בלי format):\n") +
                 string.Join("\n", roms.Select(x => "   • " + x.Name)) + "\n\n" +
                 "DA: " + Path.GetFileName(da) + "\n" +
-                "אזהרה: ניסיוני, ותלוי בגרסת SP שלך. גבה את המכשיר. מומלץ לנסות קודם עם vbmeta בלבד.\n\n" +
+                "אזהרה: ניסיוני, ותלוי בגרסת SP שלך. גבה את המכשיר. מומלץ לנסות קודם עם vbmeta בלבד." + DeviceNote(project) + "\n\n" +
                 "להמשיך?", MessageBoxIcon.Warning)) return;
             string com = Prompt("מספר COM של המכשיר (אופציונלי - השאר ריק לזיהוי אוטומטי, למשל COM40):", "SP Flash Tool");
             if (com != null) com = com.Trim();
             cancel = false; SetBusy(true); SetStatus("");
             string ft = sptoolPath;
+            var proj = project;
             worker = new Thread(() =>
             {
+                var start = DateTime.UtcNow;
                 try
                 {
                     Log(""); Log("▶ SP Flash Tool - הפעלה אוטומטית (v5 + console). חבר את המכשיר כבוי כשתתבקש.", Color.DeepSkyBlue);
@@ -1246,7 +1248,7 @@ namespace Ro2rwPc
                 }
                 catch (OperationCanceledException) { Log("בוטל.", Color.Khaki); }
                 catch (Exception ex) { Log("✖ " + ex.Message); Log("  אפשר תמיד לצרוב ידנית: לשונית SP ← פתח ידנית.", Color.Khaki); }
-                finally { SetStatus(""); SetBusy(false); }
+                finally { CheckFlashedDevice(proj, start); SetStatus(""); SetBusy(false); }
             }) { IsBackground = true };
             worker.Start();
         }
