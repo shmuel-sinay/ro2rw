@@ -46,6 +46,8 @@ namespace Ro2rwPc
         }
 
         public bool SaveDefault { get { return cbDefault.Checked; } }
+        readonly CheckBox cbNoAsk;
+        public bool DontAskAgain { get { return cbNoAsk != null && cbNoAsk.Checked; } }
 
         /// <param name="unavailable">returns a reason when an engine cannot be used right now, otherwise null</param>
         public EngineForm(bool forDump, int preselect, Func<int, string> unavailable, bool defaultOnly)
@@ -83,6 +85,11 @@ namespace Ro2rwPc
             int pre = (preselect >= 0 && preselect < radios.Length && radios[preselect].Enabled) ? preselect : Array.FindIndex(radios, r => r.Enabled);
             if (pre >= 0) radios[pre].Checked = true;
 
+            if (!defaultOnly)
+            {
+                cbNoAsk = new CheckBox { Text = "אל תשאל שוב - השתמש תמיד בכלי שבחרתי", AutoSize = true, Margin = new Padding(0, 2, 0, 2) };
+                root.Controls.Add(cbNoAsk);
+            }
             cbDefault = new CheckBox { Text = forDump ? "זכור כברירת מחדל לשאיבה" : "זכור כברירת מחדל לצריבה", AutoSize = true, Margin = new Padding(0, 6, 0, 10), Checked = defaultOnly, Enabled = !defaultOnly };
             root.Controls.Add(cbDefault);
 

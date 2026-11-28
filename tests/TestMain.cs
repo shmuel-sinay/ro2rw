@@ -7,6 +7,7 @@ static class TestMain
 {
     static int Main(string[] a)
     {
+        try { Console.OutputEncoding = new System.Text.UTF8Encoding(false); } catch { }
         try
         {
             switch (a[0])
@@ -345,6 +346,12 @@ static class TestMain
                         Console.WriteLine("spargs:" + SpFlashTool.ConsoleArgs("c.xml", null, true) + "|" + SpFlashTool.ConsoleArgs("c.xml", "COM5", false));
                         // unlock must use the same transport the user picked for dumps: only "mtkclient over USB" (index 0) is UsbDk; the rest go through the COM/VCOM port.
                         Console.WriteLine("unlocktransport:" + string.Join(",", new[] { 0, 1, 3, 4 }.Select(i => BootloaderUnlock.UsesSerial(i) ? "serial" : "usb")));
+                        // the green progress bar reads SP's download log line by line: which partition, what percent, done
+                        var prog = new SpFlashTool.FlashProgress { Total = 3 };
+                        var trace = new System.Collections.Generic.List<string>();
+                        foreach (var line in new[] { "Connect port: COM9", "Stage: [--0] writing to boot_a", "Download Flash 50", "Download Flash 100", "WRITE TO PARTITION [ super ]", "50% of image data has been sent", "Download Flash 100", "Download Succeeded." })
+                            if (SpFlashTool.AdvanceProgress(line, prog)) trace.Add(prog.Partition + ":" + prog.Percent + ":" + prog.Index + "/" + prog.Total + (prog.Done ? ":done" : ""));
+                        Console.WriteLine("flashprog:" + string.Join("|", trace));
                         return 0;
                     }
                 case "deviceid":
@@ -369,6 +376,9 @@ static class TestMain
                         DeviceIds.Save(proj, sp);
                         var back = DeviceIds.Load(proj);
                         Console.WriteLine("didsave:" + show(back) + ";" + DeviceIds.Same(back, sp) + "," + DeviceIds.Same(back, mtk) + "," + DeviceIds.Same(null, sp));
+                        // the persistent device strip: short summary, and a status line comparing the connected unit to the project's
+                        Console.WriteLine("didsummary:" + DeviceIds.Summary(sp) + ";" + DeviceIds.Summary(null));
+                        Console.WriteLine("didstrip:" + DeviceIds.StripLine(sp, mtk) + "|" + DeviceIds.StripLine(sp, sp) + "|" + DeviceIds.StripLine(sp, null) + "|" + DeviceIds.StripLine(null, mtk) + "|" + DeviceIds.StripLine(null, null));
                         return 0;
                     }
                 case "unlock":

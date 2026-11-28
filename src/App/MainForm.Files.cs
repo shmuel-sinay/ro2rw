@@ -52,23 +52,27 @@ namespace Ro2rwPc
             gridFiles = BuildGrid();
             page.Controls.Add(gridFiles, 0, 2);
 
-            var groups = new[]
+            // the four edit options side by side, each a bordered card with its settings always visible
+            var opts = new[]
             {
-                new OptionGroup("אפשרויות Root (Magisk)", "מקבל הרשאות Root: עריכת boot / init_boot עם Magisk."),
-                new OptionGroup("אפשרויות ביטול AVB", "מכבה אימות verity ו-verification ב-vbmeta."),
-                new OptionGroup("אפשרויות הסרת Orange State (LK)", "מסיר השהיה והודעת אזהרה באתחול."),
-                new OptionGroup("אפשרויות הוספת מקום (RO2RW)", "הופך את מחיצות super לקריאה וכתיבה, ומסיר WiFi אוטומטית.")
+                new { Title = "Root (Magisk)", Build = (Action<Control>)BuildMagiskOptions },
+                new { Title = "ביטול AVB", Build = (Action<Control>)BuildAvbOptions },
+                new { Title = "Orange State (LK)", Build = (Action<Control>)BuildLkOptions },
+                new { Title = "הוספת מקום (RO2RW)", Build = (Action<Control>)BuildRo2rwOptions },
             };
-            BuildMagiskOptions(groups[0].Body);
-            BuildAvbOptions(groups[1].Body);
-            BuildLkOptions(groups[2].Body);
-            BuildRo2rwOptions(groups[3].Body);
-            var list = new TableLayoutPanel { ColumnCount = 1, AutoSize = true, Dock = DockStyle.Top };
-            list.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            for (int i = 0; i < groups.Length; i++) { list.RowStyles.Add(new RowStyle(SizeType.AutoSize)); list.Controls.Add(groups[i], 0, i); }
-            var host = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
-            host.Controls.Add(list);
-            page.Controls.Add(host, 0, 3);
+            var cards = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = opts.Length, RowCount = 1, RightToLeft = RightToLeft.Yes };
+            cards.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            for (int i = 0; i < opts.Length; i++)
+            {
+                cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / opts.Length));
+                var card = new Panel { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, Margin = new Padding(4), Padding = new Padding(8), BackColor = Color.White };
+                var title = new Label { Text = opts[i].Title, Font = fBold, ForeColor = CardText, Dock = DockStyle.Top, Height = 26 };
+                var body = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
+                opts[i].Build(body);
+                card.Controls.Add(body); card.Controls.Add(title);
+                cards.Controls.Add(card, i, 0);
+            }
+            page.Controls.Add(cards, 0, 3);
 
             var foot = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 6, RowCount = 1, Padding = new Padding(0, 12, 0, 10) };
             foot.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));

@@ -40,7 +40,11 @@ namespace Ro2rwPc
         Label lblMagisk;
         // LK
         CheckBox cbLkDelay, cbLkText;
-        ProgressBar prog;
+        GreenBar prog;
+        bool flashActive;
+        SpFlashTool.FlashProgress flashProg = new SpFlashTool.FlashProgress();
+        Label lblDevice;
+        DeviceId lastSeenDevice;
         RichTextBox log;
         // new: tabbed UI
         TabControl tabs;
@@ -168,11 +172,13 @@ namespace Ro2rwPc
             var p = new Panel { Dock = DockStyle.Fill, Height = 36, Margin = new Padding(0, 2, 0, 0) };
             btnCancel = new Button { Text = "ביטול", Dock = DockStyle.Right, Width = 90, Enabled = false };
             btnCancel.Click += (s, e) => { cancel = true; Log("מבטל...", Color.Khaki); };
-            prog = new ProgressBar { Dock = DockStyle.Right, Width = 300, Maximum = 1000, Margin = new Padding(4) };
+            prog = new GreenBar { Dock = DockStyle.Right, Width = 300, Maximum = 1000, Margin = new Padding(4) };
             var progHost = new Panel { Dock = DockStyle.Right, Width = 304, Padding = new Padding(2, 5, 2, 5) };
             progHost.Controls.Add(prog); prog.Dock = DockStyle.Fill;
             lblStatus = new Label { Dock = DockStyle.Fill, ForeColor = Color.DimGray, TextAlign = ContentAlignment.MiddleRight, AutoEllipsis = true, RightToLeft = RightToLeft.No, Padding = new Padding(8, 0, 8, 0) };
-            p.Controls.Add(lblStatus); p.Controls.Add(progHost); p.Controls.Add(btnCancel);
+            lblDevice = new Label { Dock = DockStyle.Left, Width = 320, ForeColor = Color.FromArgb(70, 80, 90), TextAlign = ContentAlignment.MiddleRight, AutoEllipsis = true, Padding = new Padding(8, 0, 8, 0), Font = fBold };
+            p.Controls.Add(lblStatus); p.Controls.Add(progHost); p.Controls.Add(btnCancel); p.Controls.Add(lblDevice);
+            UpdateDeviceStrip();
             return p;
         }
 
@@ -363,8 +369,55 @@ namespace Ro2rwPc
         {
             if (InvokeRequired) { BeginInvoke(new Action(() => SetProgress(p))); return; }
             prog.Value = Math.Max(0, Math.Min(1000, p));
+            if (!flashActive) prog.Caption = p > 0 && p < 1000 ? (p / 10) + "%" : "";
             if (p > 0 && p < 1000) lblStatus.Text = "מתבצע... " + (p / 10) + "%";
             else if (p >= 1000) lblStatus.Text = "";
+        }
+
+        /// <summary>Starts the green bar for a flash of <paramref name="total"/> partitions.</summary>
+        void BeginFlash(int total)
+        {
+            if (InvokeRequired) { BeginInvoke(new Action(() => BeginFlash(total))); return; }
+            flashActive = true;
+            flashProg = new SpFlashTool.FlashProgress { Total = total };
+            prog.Value = 0; prog.Caption = "ממתין למכשיר...";
+        }
+
+        void EndFlash()
+        {
+            if (InvokeRequired) { BeginInvoke(new Action(EndFlash)); return; }
+            flashActive = false;
+            prog.Caption = flashProg.Done ? "✔ הצריבה הושלמה" : "";
+            prog.Value = flashProg.Done ? 1000 : 0;
+        }
+
+        /// <summary>Feeds one SP log line to the green bar during a flash: partition name, percent and count.</summary>
+        void FeedFlashLine(string line)
+        {
+            if (!flashActive || !SpFlashTool.AdvanceProgress(line, flashProg)) return;
+            if (InvokeRequired) { BeginInvoke(new Action(UpdateFlashBar)); return; }
+            UpdateFlashBar();
+        }
+
+        /// <summary>Refreshes the persistent device strip: the connected unit vs the project's, with a warning color on mismatch.</summary>
+        void UpdateDeviceStrip()
+        {
+            if (lblDevice == null) return;
+            if (InvokeRequired) { BeginInvoke(new Action(UpdateDeviceStrip)); return; }
+            var projDev = project == null ? null : DeviceIds.Load(project.Root);
+            lblDevice.Text = DeviceIds.StripLine(projDev, lastSeenDevice);
+            bool warn = projDev != null && lastSeenDevice != null && !DeviceIds.Same(projDev, lastSeenDevice);
+            lblDevice.ForeColor = warn ? Color.FromArgb(200, 70, 20) : Color.FromArgb(70, 80, 90);
+        }
+
+        void UpdateFlashBar()
+        {
+            // overall = finished partitions + the current one's fraction, scaled to 1000
+            int total = Math.Max(1, flashProg.Total);
+            int done = Math.Max(0, flashProg.Index - 1);
+            prog.Value = (int)(((done * 100.0 + flashProg.Percent) / (total * 100.0)) * 1000);
+            prog.Caption = flashProg.Done ? "✔ הצריבה הושלמה"
+                : flashProg.Partition + "  " + flashProg.Percent + "%  (" + flashProg.Index + "/" + total + ")";
         }
 
         void SetBusy(bool busy)
@@ -428,6 +481,7 @@ namespace Ro2rwPc
             {
                 project = Project.Open(name);
                 lblProj.Text = project.Root;
+                UpdateDeviceStrip();
                 RefreshFiles();
                 bkWarned = false; lastVerify = "";
                 SweepBackups(); UpdateBackupUi();
@@ -1242,13 +1296,14 @@ namespace Ro2rwPc
                 try
                 {
                     Log(""); Log("▶ SP Flash Tool - הפעלה אוטומטית (v5 + console). חבר את המכשיר כבוי כשתתבקש.", Color.DeepSkyBlue);
-                    var runner = new MtkClient { Log = s => Log(s), Status = SetStatus, Cancelled = () => cancel };
+                    BeginFlash(roms.Count);
+                    var runner = new MtkClient { Log = s => { Log(s); FeedFlashLine(s); }, Status = SetStatus, Cancelled = () => cancel };
                     SpFlashTool.Run(ft, cfg, string.IsNullOrEmpty(com) ? null : com, runner);
                     Log("✔ SP Flash Tool סיימה. בדוק שהמכשיר עלה.", Color.LightGreen);
                 }
                 catch (OperationCanceledException) { Log("בוטל.", Color.Khaki); }
                 catch (Exception ex) { Log("✖ " + ex.Message); Log("  אפשר תמיד לצרוב ידנית: לשונית SP ← פתח ידנית.", Color.Khaki); }
-                finally { CheckFlashedDevice(proj, start); SetStatus(""); SetBusy(false); }
+                finally { EndFlash(); CheckFlashedDevice(proj, start); SetStatus(""); SetBusy(false); }
             }) { IsBackground = true };
             worker.Start();
         }
@@ -1315,7 +1370,7 @@ namespace Ro2rwPc
                     "sparse=" + cbSparse.Checked, "fstab=" + cbFstab.Checked, "abi=" + cmbAbi.SelectedItem, "keepv=" + cbKeepVerity.Checked, "keepe=" + cbKeepEnc.Checked,
                     "lkdelay=" + cbLkDelay.Checked, "lktext=" + cbLkText.Checked, "skipud=" + cbSkipUserdata.Checked, "project=" + (project != null ? project.Name : ""),
                     "recovery=" + cbRecovery.Checked, "vbflag=" + cbPatchVbFlag.Checked, "lkandroid=" + cmbLkAndroid.SelectedIndex, "vbmode=" + cmbVbMode.SelectedIndex,
-                    "projdir=" + (Project.BaseDirOverride ?? ""), "zoom=" + zoom.ToString(System.Globalization.CultureInfo.InvariantCulture), "engdump=" + defDump, "engflash=" + defFlash, "engcom=" + (FastEngine.Com ?? ""), "mtkcom=" + (MtkClient.Com ?? ""), "sptool=" + (sptoolPath ?? ""), "spchip=" + (spChip ?? ""), "spufs=" + spUfs, "spcom=" + (spCom ?? ""), "sppart=" + spPart
+                    "projdir=" + (Project.BaseDirOverride ?? ""), "zoom=" + zoom.ToString(System.Globalization.CultureInfo.InvariantCulture), "engdump=" + defDump, "engflash=" + defFlash, "engcom=" + (FastEngine.Com ?? ""), "mtkcom=" + (MtkClient.Com ?? ""), "sptool=" + (sptoolPath ?? ""), "spchip=" + (spChip ?? ""), "spufs=" + spUfs, "spcom=" + (spCom ?? ""), "sppart=" + spPart, "skipeng=" + skipEnginePrompt
                 };
                 File.WriteAllLines(SettingsPath, kv);
             }
@@ -1341,6 +1396,7 @@ namespace Ro2rwPc
                 if (d.ContainsKey("lkdelay")) cbLkDelay.Checked = b("lkdelay");
                 if (d.ContainsKey("lktext")) cbLkText.Checked = b("lktext");
                 if (d.ContainsKey("skipud")) cbSkipUserdata.Checked = b("skipud");
+                if (d.ContainsKey("skipeng")) skipEnginePrompt = b("skipeng");
                 if (d.ContainsKey("project")) lastProject = d["project"];
                 cbRecovery.Checked = b("recovery"); cbPatchVbFlag.Checked = b("vbflag");
                 int ix;

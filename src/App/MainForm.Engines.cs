@@ -13,6 +13,7 @@ namespace Ro2rwPc
     {
         const int PageSp = 3;
         int defDump, defFlash;
+        bool skipEnginePrompt;   // "don't ask again": use the saved default tool without the picker
         Panel spMissing, spReady;
         Label lblSpPath;
 
@@ -32,10 +33,17 @@ namespace Ro2rwPc
         bool ChooseEngine(bool forDump, bool defaultOnly = false)
         {
             int pre = forDump ? defDump : defFlash;
+            // "don't ask again" was chosen before: apply the saved default tool without the picker, unless it is currently unavailable
+            if (skipEnginePrompt && !defaultOnly && EngineUnavailable(pre) == null)
+            {
+                SetEngineByIndex(pre);
+                return true;
+            }
             using (var f = new EngineForm(forDump, pre, EngineUnavailable, defaultOnly))
             {
                 if (f.ShowDialog(this) != DialogResult.OK) return false;
-                if (defaultOnly || f.SaveDefault) SetDefaultEngine(forDump, f.Choice);
+                if (defaultOnly || f.SaveDefault || f.DontAskAgain) SetDefaultEngine(forDump, f.Choice);
+                if (f.DontAskAgain) { skipEnginePrompt = true; SaveUiSettings(); }
                 if (defaultOnly) return true;
                 SetEngineByIndex(f.Choice);
                 return true;

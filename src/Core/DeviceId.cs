@@ -86,6 +86,27 @@ namespace Ro2rwPc
             return string.IsNullOrEmpty(d.Cid) ? null : d;
         }
 
+        static string ShortName(DeviceId id) { return (id.Maker + " " + id.Product).Trim(); }
+
+        /// <summary>Maker, product and the CID tail, for the device strip: "Samsung GE6BMB · CID …a390ae35e7".</summary>
+        public static string Summary(DeviceId id)
+        {
+            if (id == null) return "—";
+            string tail = id.Cid != null && id.Cid.Length >= 10 ? id.Cid.Substring(id.Cid.Length - 10) : id.Cid;
+            return ShortName(id) + " · CID …" + tail;
+        }
+
+        /// <summary>The persistent strip line: the connected unit vs the project's, with a warning when they differ.</summary>
+        public static string StripLine(DeviceId project, DeviceId seen)
+        {
+            if (seen != null && project != null && !Same(project, seen))
+                return "⚠ מחובר " + ShortName(seen) + " · הפרויקט " + ShortName(project);
+            if (seen != null && project == null) return "מכשיר: " + ShortName(seen) + " (לא בפרויקט)";
+            if (seen != null) return "מכשיר: " + ShortName(seen);
+            if (project != null) return "פרויקט: " + ShortName(project) + " (לא מחובר)";
+            return "אין מכשיר מזוהה";
+        }
+
         public static bool Same(DeviceId a, DeviceId b) { return a != null && b != null && string.Equals(a.Cid, b.Cid, StringComparison.OrdinalIgnoreCase); }
     }
 }

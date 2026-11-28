@@ -91,5 +91,8 @@ check "device id: newest SP log since the run started" "didlogs:150100474536424d
 check "device id: project without one" "didnone:null" "$(did didnone)"
 check "device id: saved with the project, compared" "didsave:150100474536424d42030ba390ae35e7|Samsung|GE6BMB;True,False,False" "$(did didsave)"
 check "unlock uses the chosen transport (only index 0 is UsbDk)" "unlocktransport:usb,serial,serial,serial" "$(sft unlocktransport)"
+check "flash progress: partition, percent, index, done" "flashprog:boot_a:0:1/3|boot_a:50:1/3|boot_a:100:1/3|super:0:2/3|super:50:2/3|super:100:2/3|super:100:2/3:done" "$(sft flashprog)"
+check "device strip: short summary" "didsummary:Samsung GE6BMB · CID …a390ae35e7;—" "$(did didsummary)"
+check "device strip: connected vs project line" "didstrip:⚠ מחובר Samsung R31BAB · הפרויקט Samsung GE6BMB|מכשיר: Samsung GE6BMB|פרויקט: Samsung GE6BMB (לא מחובר)|מכשיר: Samsung R31BAB (לא בפרויקט)|אין מכשיר מזוהה" "$(did didstrip)"
 echo "Ran $n logic tests, $fail failed"
 [ $fail -eq 0 ]

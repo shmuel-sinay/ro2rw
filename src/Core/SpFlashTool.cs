@@ -220,6 +220,37 @@ namespace Ro2rwPc
         }
 
         /// <summary>A plain-language next step for the SP errors met on real devices, or null.</summary>
+        /// <summary>Live state for the green progress bar, updated from SP's download log line by line.</summary>
+        public sealed class FlashProgress { public string Partition = ""; public int Percent, Index, Total; public bool Done; }
+
+        static readonly Regex ReWriting = new Regex(@"writing to (\S+)|WRITE TO PARTITION \[ (\S+) \]", RegexOptions.IgnoreCase);
+        static readonly Regex RePercent = new Regex(@"Download Flash (\d+)|(\d+)% of (?:image )?data");
+
+        /// <summary>Reads one SP log line into <paramref name="p"/>: a new partition bumps Index and resets the percent, a flash/sent line sets it, and a success line marks Done. Returns true when the line changed something.</summary>
+        public static bool AdvanceProgress(string line, FlashProgress p)
+        {
+            if (line == null) return false;
+            var w = ReWriting.Match(line);
+            if (w.Success)
+            {
+                p.Partition = w.Groups[1].Success ? w.Groups[1].Value : w.Groups[2].Value;
+                p.Percent = 0; p.Index++;
+                return true;
+            }
+            var pc = RePercent.Match(line);
+            if (pc.Success)
+            {
+                p.Percent = int.Parse(pc.Groups[1].Success ? pc.Groups[1].Value : pc.Groups[2].Value);
+                return true;
+            }
+            if (line.IndexOf("Download Succeeded", StringComparison.OrdinalIgnoreCase) >= 0 || line.IndexOf("S_DONE", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                p.Percent = 100; p.Done = true;
+                return true;
+            }
+            return false;
+        }
+
         public static string Hint(string log)
         {
             log = log ?? "";

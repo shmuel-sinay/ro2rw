@@ -254,6 +254,7 @@ namespace Ro2rwPc
             var old = DeviceIds.Load(proj.Root);
             if (old != null && !DeviceIds.Same(old, id)) Log("! הפרויקט הכיל שאיבה ממכשיר אחר (" + old + "). מעכשיו הוא שייך ל: " + id, Color.Khaki);
             DeviceIds.Save(proj.Root, id);
+            lastSeenDevice = id; UpdateDeviceStrip();
             Log("מכשיר: " + id);
         }
 
@@ -267,6 +268,7 @@ namespace Ro2rwPc
         {
             var id = DeviceIds.FromSpLogs(DeviceIds.SpLogRoot, sinceUtc);
             if (id == null) return;
+            lastSeenDevice = id; UpdateDeviceStrip();
             var mine = proj == null ? null : DeviceIds.Load(proj.Root);
             if (mine != null && !DeviceIds.Same(mine, id))
                 Log("✖ המכשיר שחובר (" + id + ") אינו המכשיר שממנו נשאבו הקבצים (" + mine + "). מחיצות ייחודיות לא נצרבו, אבל בדוק שזה אותו דגם ואותה גרסה.", Color.OrangeRed);
@@ -343,13 +345,14 @@ namespace Ro2rwPc
                 try
                 {
                     Log(""); Log("▶ SP Flash Tool - צריבה לפי שם מחיצה. חבר את המכשיר כבוי כשתתבקש.", Color.DeepSkyBlue);
-                    var runner = new MtkClient { Log = s => Log(s), Status = SetStatus, Cancelled = () => cancel };
+                    BeginFlash(items.Count);
+                    var runner = new MtkClient { Log = s => { Log(s); FeedFlashLine(s); }, Status = SetStatus, Cancelled = () => cancel };
                     SpFlashTool.Run(ft, cfg, string.IsNullOrEmpty(com) ? null : com, runner);
                     Log("✔ SP Flash Tool סיימה. בדוק שהמכשיר עלה.", Color.LightGreen);
                 }
                 catch (OperationCanceledException) { Log("בוטל.", Color.Khaki); }
                 catch (Exception ex) { Log("✖ " + ex.Message); }
-                finally { CheckFlashedDevice(proj, start); SetStatus(""); SetBusy(false); }
+                finally { EndFlash(); CheckFlashedDevice(proj, start); SetStatus(""); SetBusy(false); }
             }) { IsBackground = true };
             worker.Start();
         }
